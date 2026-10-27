@@ -1,0 +1,270 @@
+{
+  "fence": {
+    "tris": 6072,
+    "meshes": 27
+  },
+  "gate": {
+    "tris": 2168,
+    "meshes": 53
+  },
+  "sliding-gate": {
+    "tris": 3324,
+    "meshes": 75
+  },
+  "wall": {
+    "tris": 1848,
+    "meshes": 1
+  },
+  "railing": {
+    "tris": 2300,
+    "meshes": 21
+  },
+  "frame": {
+    "tris": 1568,
+    "meshes": 40
+  },
+  "pergola": {
+    "tris": 3212,
+    "meshes": 20
+  },
+  "truss": {
+    "tris": 484,
+    "meshes": 11
+  },
+  "shelter": {
+    "tris": 5368,
+    "meshes": 12
+  },
+  "post": {
+    "tris": 368,
+    "meshes": 12
+  },
+  "bollard": {
+    "tris": 540,
+    "meshes": 8
+  },
+  "barrier": {
+    "tris": 224,
+    "meshes": 5
+  },
+  "rack": {
+    "tris": 1144,
+    "meshes": 26
+  },
+  "stair": {
+    "tris": 1240,
+    "meshes": 28
+  },
+  "fire-ladder": {
+    "tris": 1568,
+    "meshes": 31
+  },
+  "bench": {
+    "tris": 748,
+    "meshes": 17
+  },
+  "furn-bed": {
+    "tris": 352,
+    "meshes": 8
+  },
+  "furn-desk": {
+    "tris": 404,
+    "meshes": 9
+  },
+  "furn-kitchen": {
+    "tris": 1040,
+    "meshes": 19
+  },
+  "furn-sofa": {
+    "tris": 440,
+    "meshes": 10
+  },
+  "furn-shelving": {
+    "tris": 572,
+    "meshes": 13
+  },
+  "furn-server": {
+    "tris": 1012,
+    "meshes": 23
+  },
+  "furn-crates": {
+    "tris": 180,
+    "meshes": 4
+  },
+  "furn-screen": {
+    "tris": 134,
+    "meshes": 4
+  },
+  "bld-wall": {
+    "tris": 776,
+    "meshes": 18
+  },
+  "bld-corner": {
+    "tris": 652,
+    "meshes": 16
+  },
+  "bld-trim": {
+    "tris": 308,
+    "meshes": 7
+  },
+  "bld-window": {
+    "tris": 618,
+    "meshes": 15
+  },
+  "bld-door": {
+    "tris": 792,
+    "meshes": 18
+  },
+  "bld-floor": {
+    "tris": 352,
+    "meshes": 8
+  },
+  "bld-roof": {
+    "tris": 680,
+    "meshes": 15
+  },
+  "bld-column": {
+    "tris": 308,
+    "meshes": 7
+  },
+  "bld-neon": {
+    "tris": 136,
+    "meshes": 3
+  },
+  "bld-hvac": {
+    "tris": 648,
+    "meshes": 12
+  },
+  "bld-pipes": {
+    "tris": 324,
+    "meshes": 7
+  },
+  "bld-catwalk": {
+    "tris": 1168,
+    "meshes": 25
+  },
+  "bld-balcony": {
+    "tris": 420,
+    "meshes": 9
+  },
+  "bld-ceiling": {
+    "tris": 940,
+    "meshes": 21
+  },
+  "bld-partition": {
+    "tris": 968,
+    "meshes": 22
+  },
+  "bld-beam": {
+    "tris": 692,
+    "meshes": 15
+  },
+  "bld-tower": {
+    "tris": 42704,
+    "meshes": 62
+  },
+  "bld-scifi-tower": {
+    "tris": 90204,
+    "meshes": 72
+  },
+  "bld-hover-parking": {
+    "tris": 10984,
+    "meshes": 8
+  },
+  "bld-skybridge": {
+    "tris": 1408,
+    "meshes": 32
+  },
+  "bld-poly-panel": {
+    "tris": 748,
+    "meshes": 17
+  },
+  "bld-poly-shelter": {
+    "tris": 720,
+    "meshes": 16
+  },
+  "bld-vending": {
+    "tris": 1454,
+    "meshes": 34
+  },
+  "bld-bin": {
+    "tris": 316,
+    "meshes": 7
+  },
+  "bld-cable": {
+    "tris": 952,
+    "meshes": 5
+  },
+  "bld-lamp": {
+    "tris": 572,
+    "meshes": 12
+  },
+  "bld-street": {
+    "tris": 492,
+    "meshes": 13
+  },
+  "bld-district": {
+    "tris": 73982,
+    "meshes": 14
+  },
+  "bld-skyscraper": {
+    "tris": 131584,
+    "meshes": 152
+  },
+  "bld-parking": {
+    "tris": 4460,
+    "meshes": 5
+  },
+  "bld-ramp": {
+    "tris": 804,
+    "meshes": 17
+  },
+  "bld-pipe-rack": {
+    "tris": 1736,
+    "meshes": 35
+  },
+  "bld-ac-array": {
+    "tris": 2852,
+    "meshes": 52
+  },
+  "bld-chiller": {
+    "tris": 2582,
+    "meshes": 41
+  },
+  "apt-studio": {
+    "tris": 3024,
+    "meshes": 70
+  },
+  "apt-two-room": {
+    "tris": 3466,
+    "meshes": 80
+  },
+  "apt-loft": {
+    "tris": 2820,
+    "meshes": 69
+  },
+  "apt-bathroom": {
+    "tris": 1462,
+    "meshes": 36
+  },
+  "apt-kitchen": {
+    "tris": 3070,
+    "meshes": 71
+  },
+  "apt-server-room": {
+    "tris": 5204,
+    "meshes": 116
+  },
+  "apt-storage": {
+    "tris": 3020,
+    "meshes": 73
+  },
+  "apt-shop": {
+    "tris": 3178,
+    "meshes": 77
+  },
+  "apt-garage": {
+    "tris": 896,
+    "meshes": 25
+  }
+}

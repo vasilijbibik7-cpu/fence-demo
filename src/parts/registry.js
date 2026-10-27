@@ -1327,6 +1327,7 @@ export function initialPartState() {
  */
 export function catalogJSON(overrides = {}) {
   return JSON.stringify({
+    version: 1,   // схема каталога; наращивать при несовместимых изменениях полей
     generator: 'three.js MetalParts kit',
     conventions: 'метры; origin на земле (наземные) или в точке крепления (строительные); Y вверх; +X вдоль длины; UV в метрах/тайл; mesh-имена стабильны',
     parts: PARTS.map((p) => ({

@@ -28,16 +28,26 @@ const server = http.createServer((req, res) => {
   if (!file.startsWith(root)) { res.writeHead(403); res.end('forbidden'); return; }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); res.end('not found'); return; }
+    // текстуры и three.js меняются только вместе с кодом — кэшируем смело;
+    // исходники отдаём с revalidation: ETag + 304 вместо повторной закачки
+    const cacheable = urlPath.startsWith('/assets/') || urlPath.startsWith('/vendor/');
+    const etag = `"${st.size}-${st.mtimeMs}"`;
+    const cacheControl = cacheable ? 'public, max-age=86400' : 'no-cache';
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { ETag: etag, 'Cache-Control': cacheControl });
+      res.end();
+      return;
+    }
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-      'Pragma': 'no-cache',
-      'Expires': '0',
+      ETag: etag,
+      'Cache-Control': cacheControl,
     });
     fs.createReadStream(file).pipe(res);
   });
 });
 
-server.listen(PORT, () => {
+// только localhost: демо не должно быть видно из локальной сети
+server.listen(PORT, '127.0.0.1', () => {
   console.log('Забор с решёткой -> http://localhost:' + PORT + '  (Ctrl+C — выход)');
 });
