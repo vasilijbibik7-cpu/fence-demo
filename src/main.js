@@ -413,6 +413,7 @@ function updateBuildHud() {
 
 const VIEW_HINT = '<kbd>ЛКМ</kbd> вращение · <kbd>колесо</kbd> зум · <kbd>ПКМ</kbd> панорама';
 const BUILD_HINT = '<kbd>ЛКМ</kbd> поставить / тащить · <kbd>Q</kbd><kbd>E</kbd> поворот · '
+  + '<kbd>Ctrl</kbd>+<kbd>D</kbd> дубль · <kbd>Ctrl</kbd>+<kbd>Z</kbd> отмена · '
   + '<kbd>Delete</kbd> удалить · <kbd>Esc</kbd> отмена · <kbd>ПКМ</kbd> камера';
 
 /** Переключение «Библиотека ↔ Конструктор». */
@@ -746,6 +747,9 @@ $('build-rot-l').addEventListener('click', () => constructor.rotate(-1));
 $('build-rot-r').addEventListener('click', () => constructor.rotate(1));
 $('build-up').addEventListener('click', () => constructor.lift(0.25));
 $('build-down').addEventListener('click', () => constructor.lift(-0.25));
+$('build-dup').addEventListener('click', () => constructor.duplicateSelected());
+$('build-undo').addEventListener('click', () => constructor.undo());
+$('build-redo').addEventListener('click', () => constructor.redo());
 $('build-del').addEventListener('click', () => constructor.deleteSelected());
 $('build-clear').addEventListener('click', () => {
   if (constructor.count && !confirm(`Удалить все модули со сцены (${constructor.count})?`)) return;

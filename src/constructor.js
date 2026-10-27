@@ -5,7 +5,10 @@
 // • без кисти ЛКМ — выбрать модуль (клик) и тащить его мышью;
 // • привязка: сетка 0.5 м + края AABB соседних модулей (стык в стык, только
 //   для модулей одного уровня), по высоте — к верхним плоскостям соседей;
-// • Q/E — поворот на 90°, Delete — удалить, кнопки — выше/ниже;
+// • Q/E — поворот на 90°, Delete — удалить, Ctrl+D — дублировать выбранный
+//   модуль (сдвиг на его ширину — ряд модулей одним нажатием);
+// • Ctrl+Z / Ctrl+Shift+Z (или Ctrl+Y) — отмена/возврат: снапшоты serialize()
+//   до каждого действия (постановка, перетаскивание, поворот, удаление, очистка);
 // • параметры партии фиксируются при установке (варианты однотипных модулей);
 // • сохранение/загрузка сцены в JSON, перекраска при смене общих текстур.
 //
@@ -57,6 +60,8 @@ export class Constructor {
     this.pending = null;
     this.lastPointer = null;
     this.ghostMatCache = new Map();
+    this.undoStack = [];   // снапшоты serialize() «до действия»
+    this.redoStack = [];
 
     this.group = new THREE.Group();
     this.group.name = 'Assembly';
@@ -152,6 +157,58 @@ export class Constructor {
     this.entries.push(entry);
     this.notify();
     return entry;
+  }
+
+  /* ------------------------------------------------------- история -- */
+
+  snapshot() {
+    return JSON.stringify(this.serialize());
+  }
+
+  /** Запоминает состояние «до действия» (снимок уже снят вызывающим кодом). */
+  _commit(preState) {
+    this.undoStack.push(preState);
+    if (this.undoStack.length > 50) this.undoStack.shift();
+    this.redoStack = [];
+  }
+
+  get canUndo() { return this.undoStack.length > 0; }
+  get canRedo() { return this.redoStack.length > 0; }
+
+  /** Пересобирает сцену из снапшота (без fit — камера не прыгает). */
+  async restore(json) {
+    const modules = (JSON.parse(json).modules) || [];
+    this.clear(false);
+    for (const m of modules) {
+      if (!m || !m.part) continue;
+      await this.addModule(m.part, m.x ?? 0, m.y ?? 0, m.z ?? 0, m.ry ?? 0, m.opts || null);
+    }
+  }
+
+  async undo() {
+    if (!this.undoStack.length || this.busy) return;
+    this.busy = true;
+    this.redoStack.push(this.snapshot());
+    try {
+      await this.restore(this.undoStack.pop());
+    } finally {
+      this.busy = false;
+    }
+    this.select(null);
+    this.notify();
+  }
+
+  async redo() {
+    if (!this.redoStack.length || this.busy) return;
+    this.busy = true;
+    this.undoStack.push(this.snapshot());
+    try {
+      await this.restore(this.redoStack.pop());
+    } finally {
+      this.busy = false;
+    }
+    this.select(null);
+    this.notify();
   }
 
   /* ---------------------------------------------------------- кисть -- */
@@ -391,6 +448,7 @@ export class Constructor {
         this.pending = {
           entry, sx: e.clientX, sy: e.clientY,
           offX: entry.x - p.x, offZ: entry.z - p.z,
+          pre: this.snapshot(),   // для undo, если дотащится до перетаскивания
         };
       }
     } else {
@@ -432,6 +490,8 @@ export class Constructor {
   onPointerUp() {
     if (this.drag || this.pending) {
       this.canvas.style.cursor = '';
+      // реальное перетаскивание — один шаг истории
+      if (this.drag && this.drag.pre) this._commit(this.drag.pre);
       this.drag = null;
       this.pending = null;
       this.notify();
@@ -442,6 +502,14 @@ export class Constructor {
     if (!this.enabled) return;
     const tag = (e.target && e.target.tagName) || '';
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(tag)) return;
+
+    // e.code — раскладко-независимый: работает и на ЙЦУКЕН
+    if (e.ctrlKey || e.metaKey) {
+      if (e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
+      if (e.code === 'KeyY') { e.preventDefault(); this.redo(); return; }
+      if (e.code === 'KeyD') { e.preventDefault(); this.duplicateSelected(); return; }
+      return; // прочие Ctrl-комбинации не наши
+    }
 
     if (e.key === 'Escape') {
       if (this.brushId) this.setBrush(null);
@@ -458,10 +526,10 @@ export class Constructor {
   async place() {
     if (!this.ghost || !this.brushId || this.busy) return null;
     this.busy = true;
-    const { x, y, z } = this.ghost.position;
-    const ry = this.ghost.rotation.y;
+    const pre = this.snapshot();
     try {
-      const entry = await this.addModule(this.brushId, x, y, z, ry, this.brushOpts);
+      const entry = await this.addModule(this.brushId, this.ghost.position.x, this.ghost.position.y, this.ghost.position.z, this.ghost.rotation.y, this.brushOpts);
+      if (entry) this._commit(pre);
       return entry;
     } catch (err) {
       console.error('Не удалось поставить модуль', err);
@@ -487,12 +555,14 @@ export class Constructor {
   rotate(dir) {
     const d = dir * Math.PI / 2;
     if (this.selected) {
+      const pre = this.snapshot();
       const e = this.selected;
       e.ry += d;
       e.group.rotation.y = e.ry;
       e.box = this.boxAt(e.localBox, e.x, e.y, e.z, e.ry);
       this.box.copy(e.box);
       this.helper.updateMatrixWorld(true);
+      this._commit(pre);
       this.notify();
     } else if (this.ghost) {
       this.ghost.rotation.y += d;
@@ -502,12 +572,14 @@ export class Constructor {
 
   lift(dy) {
     if (this.selected) {
+      const pre = this.snapshot();
       const e = this.selected;
       e.y = Math.max(0, e.y + dy);
       e.group.position.y = e.y;
       e.box = this.boxAt(e.localBox, e.x, e.y, e.z, e.ry);
       this.box.copy(e.box);
       this.helper.updateMatrixWorld(true);
+      this._commit(pre);
       this.notify();
     } else {
       this.level = Math.max(0, this.level + dy);
@@ -521,20 +593,53 @@ export class Constructor {
 
   deleteSelected() {
     if (!this.selected) return;
+    const pre = this.snapshot();
     const e = this.selected;
     this.group.remove(e.group);
     e.group.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
     this.entries = this.entries.filter((x) => x !== e);
     this.select(null);
+    this._commit(pre);
   }
 
-  clear() {
+  /**
+   * Копия выбранного модуля со сдвигом на его ширину вдоль локальной оси X:
+   * повторные Ctrl+D выстраивают ряд (секции забора, окна, столбы).
+   */
+  async duplicateSelected() {
+    const e = this.selected;
+    if (!e || this.busy) return null;
+    this.busy = true;
+    const pre = this.snapshot();
+    try {
+      const size = e.localBox.getSize(new THREE.Vector3());
+      const dx = Math.cos(e.ry) * size.x;
+      const dz = -Math.sin(e.ry) * size.x;
+      const entry = await this.addModule(e.part, e.x + dx, e.y, e.z + dz, e.ry, e.opts ? { ...e.opts } : null);
+      if (entry) {
+        this._commit(pre);
+        this.select(entry);
+      }
+      return entry;
+    } catch (err) {
+      console.error('Не удалось дублировать модуль', err);
+      return null;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Очистка сцены. commit=false — из внутренних перестроений (историю не трогаем). */
+  clear(commit = true) {
+    const pre = this.snapshot();
     for (const e of this.entries) {
       this.group.remove(e.group);
       e.group.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
     }
+    const had = this.entries.length > 0;
     this.entries = [];
     this.select(null);
+    if (had && commit) this._commit(pre);
     this.notify();
   }
 
@@ -599,11 +704,13 @@ export class Constructor {
 
   async load(data) {
     const modules = Array.isArray(data) ? data : (data && data.modules) || [];
-    this.clear();
+    const pre = this.snapshot();
+    this.clear(false);
     for (const m of modules) {
       if (!m || !m.part) continue;
       await this.addModule(m.part, m.x ?? 0, m.y ?? 0, m.z ?? 0, m.ry ?? 0, m.opts || null);
     }
+    this._commit(pre);
     this.fit();
     this.notify();
   }
