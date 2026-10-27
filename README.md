@@ -13,10 +13,13 @@
 ## Запуск
 
 ```
-cd fence-demo
-node server.mjs          # -> http://localhost:8083
+npm start                # -> http://localhost:8083  (или: node server.mjs)
 node server.mjs 9000     # другой порт
 ```
+
+Частые команды (`package.json`): `npm test` — смоук-тест партий, `npm run lint` —
+ESLint, `npm run build:unity` — сборка Unity-пакета, `npm run check:package` —
+проверка готового ZIP.
 
 Всё локальное: three.js лежит в `vendor/`, текстуры в `assets/textures/`, интернет не нужен.
 

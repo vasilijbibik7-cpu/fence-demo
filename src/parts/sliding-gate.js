@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 
-import { boxUV, partStats, add, frameRect, chamferGeometry } from './shared.js';
+import { boxUV, partStats, add, chamferGeometry } from './shared.js';
 
 export const SLIDING_GATE_DEFAULTS = {
   width: 3.0,        // ширина проёма (перекрывается полотном), м

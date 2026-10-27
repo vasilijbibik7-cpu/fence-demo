@@ -194,7 +194,6 @@ export function wallSurface(p, materials, { litWindows = null, tile = 2.5, simpl
     // вертикальные стойки между колонками и по краям
     let prev = 0;
     for (let c = 0; c < L.cols; c++) {
-      const cx0 = L.marginX + c * L.cellW;
       const wx0 = colX[c][0];
       band(prev, bandY0, wx0 - prev, L.cellH);
       prev = colX[c][1];

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 
 import { partStats, add } from '../shared.js';
-import { slab, pipe, floorSlab, rng } from './common.js';
+import { slab, pipe, floorSlab } from './common.js';
 
 export const FLOOR_MODULE_DEFAULTS = {
   width: 3.0,        // ширина плиты, м

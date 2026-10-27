@@ -55,7 +55,6 @@ export function createSkyscraper(options = {}, materials) {
       D = Math.max(6, D - o.setbackStep);
     }
     const y = f * o.floorHeight;
-    const hw = W / 2, hd = D / 2;
 
     // ---- стены этажа (фасад смотрит в -Z) ----
     const wallParams = (width) => ({
@@ -219,7 +218,7 @@ export function createParking(options = {}, materials) {
   const group = new THREE.Group();
   group.name = 'HoverParking';
 
-  const rand = rng(o.seed);
+
   const surf = materials.surface || materials.frame;
   const metal = materials.metal || materials.frame;
   const asphalt = materials.asphalt || surf;

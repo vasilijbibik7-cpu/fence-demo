@@ -10,7 +10,6 @@
 //  Mask_ORM.png    — R=AO(1), G=Roughness, B=Metalness  → HDRP Mask Map
 //  Mask_URP.png    — R=AO(1), G=Smoothness(1-Rough), B=Metalness → URP Lit _MetallicGlossMap
 
-import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { exportOBJ } from './obj-exporter.js';
 

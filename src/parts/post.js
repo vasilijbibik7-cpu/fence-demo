@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 
-import { boxUV, partStats, add, postGeometry, tubeGeometry, anchorOffsets, chamferGeometry } from './shared.js';
+import { boxUV, partStats, add, postGeometry, anchorOffsets, chamferGeometry } from './shared.js';
 
 export const POST_DEFAULTS = {
   shape: 'square',    // square | round | rect

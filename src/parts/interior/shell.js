@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-import { boxUV, add, tubeGeometry, chamferGeometry } from '../shared.js';
+import { boxUV, tubeGeometry, chamferGeometry } from '../shared.js';
 
 /** Стена с проёмами: собирает полосы вокруг прямоугольных вырезов. */
 export function interiorWall(width, height, thickness, holes = [], mat, tile = 2) {
@@ -122,7 +122,6 @@ export function roomShell(o, materials, {
 
   // окна (стекло + рама)
   for (const win of (o.windows || [])) {
-    const def = walls[win.wall];
     const g = new THREE.Group();
     g.name = `Window_${win.wall}`;
     const w = win.w, h = win.h ?? 1.4, y = win.y ?? 0.9;
@@ -210,7 +209,6 @@ export function roomShell(o, materials, {
     group.add(duct);
   }
 
-  void walls;
   return group;
 }
 

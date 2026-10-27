@@ -455,16 +455,6 @@ function applySceneSun() {
   sc.updateProjectionMatrix();
 }
 
-function busy(text, done) {
-  const el = $('busy');
-  el.textContent = text;
-  el.style.display = 'block';
-  setTimeout(() => {
-    el.style.display = 'none';
-    if (done) done();
-  }, done ? 400 : 0);
-}
-
 /* ------------------------------------------------------- ЭКСПОРТ СЦЕНЫ -- */
 
 const MAT_NAME = {
@@ -626,7 +616,7 @@ $('btn-config').onclick = async () => {
       parts: state.parts,
       overrides: state.overrides,
     }, null, 2);
-  let ok = false;
+  let ok;
   try {
     await navigator.clipboard.writeText(cfg);
     ok = true;

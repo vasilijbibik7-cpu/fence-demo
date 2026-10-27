@@ -31,7 +31,6 @@ export function createRailing(options = {}, materials) {
   group.name = 'Railing';
 
   const scale = 1 / (o.frameTile || 0.5);
-  const grateScale = 1 / (o.grateTile || 0.8);
   const panelMat = o.panelMode === 'geo' && materials.panelSolid ? materials.panelSolid : materials.panel;
   const box = (w, h, d) => {
     const g = chamferGeometry(w, h, d, 0.004);

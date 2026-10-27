@@ -86,7 +86,6 @@ export function createFence(options = {}, materials) {
     postPositions.push(start);
 
     // ---------- панель ----------
-    const inset = o.postSize / 2 + o.panelInset;
     const panelW = Math.max(0.2, len - o.postSize - o.panelInset * 2);
     const panelBottom = o.bottomRail;
     const panelTop = o.height - o.topGap - o.railSize / 2;

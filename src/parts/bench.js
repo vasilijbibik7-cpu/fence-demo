@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 
-import { boxUV, partStats, add, tubeGeometry, chamferGeometry } from './shared.js';
+import { boxUV, partStats, add, chamferGeometry } from './shared.js';
 
 export const BENCH_DEFAULTS = {
   length: 1.8,       // длина скамьи, м

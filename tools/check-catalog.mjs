@@ -1,6 +1,5 @@
 // Проверка catalog.json внутри Unity-пакета.
 import fs from 'node:fs';
-import { inflateRawSync } from 'node:zlib';
 
 const buf = fs.readFileSync('export/metal-parts-unity-package.zip');
 for (let i = 0; i < buf.length - 4; i++) {

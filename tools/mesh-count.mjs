@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 
-import { PARTS, buildPart, partById } from '../src/parts/registry.js';
+import { PARTS, buildPart } from '../src/parts/registry.js';
 
 const m = (name) => new THREE.MeshStandardMaterial({ name });
 const materials = {

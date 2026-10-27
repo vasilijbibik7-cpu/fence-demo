@@ -41,7 +41,6 @@ export function createDistrict(options = {}, materials) {
   const surf = materials.surface || materials.frame;
 
   const totalW = o.blocks * o.blockWidth + (o.blocks - 1) * o.alley;
-  const D = o.blockDepth;
 
   /* ------------------------------------------------------------- дома -- */
   for (let i = 0; i < o.blocks; i++) {

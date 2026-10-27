@@ -1,6 +1,5 @@
 // Проверка ZIP-пакета: список файлов + валидность PNG внутри.
 import fs from 'node:fs';
-import zlib from 'node:zlib';
 
 const file = process.argv[2] || 'export/metal-parts-unity-package.zip';
 const buf = fs.readFileSync(file);
@@ -13,7 +12,6 @@ for (let i = 0; i < buf.length - 4; i++) {
   const n = buf.readUInt16LE(i + 26);
   const extra = buf.readUInt16LE(i + 28);
   const size = buf.readUInt32LE(i + 18);
-  const method = buf.readUInt16LE(i + 8);
   const name = buf.slice(i + 30, i + 30 + n).toString();
   const data = buf.slice(i + 30 + n + extra, i + 30 + n + extra + size);
   names.push(`${name}  (${(size / 1024).toFixed(0)} КБ)`);

@@ -1,0 +1,34 @@
+{
+  "name": "fence-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MetalParts: библиотека параметрических металлоконструкций (three.js → Unity)",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node tools/test-parts.mjs",
+    "lint": "eslint src tools server.mjs eslint.config.js",
+    "test:walls": "node tools/wall-check.mjs",
+    "test:wear": "node tools/wear-check.mjs",
+    "test:apartments": "node tools/apartment-check.mjs",
+    "test:meshes": "node tools/mesh-count.mjs",
+    "build:unity": "node tools/build-unity-package.mjs",
+    "check:package": "node tools/check-package.mjs",
+    "check:catalog": "node tools/check-catalog.mjs",
+    "check:textures": "node tools/audit-textures.mjs",
+    "setup": "node tools/setup-node-links.mjs",
+    "fetch:textures": "node tools/fetch-textures.mjs",
+    "fetch:addons": "node tools/fetch-addons.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "three": "file:vendor"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.13.0",
+    "globals": "^17.13.0"
+  }
+}
