@@ -265,6 +265,10 @@ function disposeGroup(group) {
 
 let current = null;
 
+// состояние панели параметров выбранного модуля (см. syncSelectedParams)
+let paramsEntry = null;
+let paramPre = null;
+
 async function rebuild() {
   // в конструкторе отдельный модуль скрыт — перекрашиваем только расставленные
   if (state.mode === 'build') {
@@ -390,6 +394,7 @@ function scheduleRestyle() {
 
 /** HUD конструктора: число модулей и статистика выбранного. */
 function updateBuildHud() {
+  syncSelectedParams();
   const n = constructor.count;
   const sel = constructor.selected;
   let html = `Модулей: <b>${n}</b>`;
@@ -412,6 +417,95 @@ function updateBuildHud() {
 }
 
 const VIEW_HINT = '<kbd>ЛКМ</kbd> вращение · <kbd>колесо</kbd> зум · <kbd>ПКМ</kbd> панорама';
+
+/* ---------------------------------------- параметры выбранного модуля -- */
+
+function syncSelectedParams() {
+  const sel = constructor.selected;
+  if (sel === paramsEntry) return;
+  paramsEntry = sel;
+  paramPre = null;
+  buildSelectedParams();
+}
+
+/** Панель параметров выбранного модуля — контролы реестра, но пишут в entry.opts. */
+function buildSelectedParams() {
+  const box = $('build-params');
+  if (!box) return;
+  box.innerHTML = '';
+  const entry = paramsEntry;
+  if (!entry) return;
+
+  const part = partById(entry.part);
+  // opts может быть частичным (старые сцены) — досыпаем дефолты партии
+  entry.opts = { ...part.defaults, ...(entry.opts || {}) };
+
+  const commitIfPending = () => {
+    if (paramPre !== null) { constructor._commit(paramPre); paramPre = null; }
+  };
+
+  for (const c of part.controls) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const fmt = (v) => (c.fmt === 0 ? String(v) : v.toFixed(c.fmt ?? 2));
+
+    if (c.type === 'checkbox') {
+      row.innerHTML = `<label>${c.label}</label>`;
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = !!entry.opts[c.key];
+      input.style.width = 'auto';
+      input.addEventListener('change', () => {
+        if (paramPre === null) paramPre = constructor.snapshot();
+        entry.opts[c.key] = input.checked;
+        commitIfPending();
+        constructor.rebuildEntry(entry);
+      });
+      row.appendChild(input);
+      box.appendChild(row);
+      continue;
+    }
+
+    if (c.type === 'select') {
+      row.innerHTML = `<label>${c.label}</label>`;
+      const sel = document.createElement('select');
+      sel.innerHTML = c.options.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+      sel.value = String(entry.opts[c.key]);
+      sel.addEventListener('change', () => {
+        if (paramPre === null) paramPre = constructor.snapshot();
+        const num = Number(sel.value);
+        entry.opts[c.key] = Number.isNaN(num) ? sel.value : num;
+        commitIfPending();
+        constructor.rebuildEntry(entry);
+      });
+      row.appendChild(sel);
+      box.appendChild(row);
+      continue;
+    }
+
+    // range: пока тянут — живая пересборка; на отпускании — один шаг истории
+    row.innerHTML = `<label>${c.label}</label><span class="val">${fmt(entry.opts[c.key])}</span>`;
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = c.min; input.max = c.max; input.step = c.step; input.value = entry.opts[c.key];
+    input.addEventListener('input', () => {
+      if (paramPre === null) paramPre = constructor.snapshot();
+      const v = parseFloat(input.value);
+      entry.opts[c.key] = v;
+      row.querySelector('.val').textContent = fmt(v);
+      constructor.requestRebuild(entry);
+    });
+    input.addEventListener('change', () => commitIfPending());
+    box.appendChild(row);
+    box.appendChild(input);
+  }
+
+  const note = document.createElement('p');
+  note.className = 'note';
+  note.style.marginTop = '8px';
+  note.textContent = 'Параметры применяются к выбранному модулю на месте: позиция и поворот сохраняются.';
+  box.appendChild(note);
+}
 const BUILD_HINT = '<kbd>ЛКМ</kbd> поставить / тащить · <kbd>Q</kbd><kbd>E</kbd> поворот · '
   + '<kbd>Ctrl</kbd>+<kbd>D</kbd> дубль · <kbd>Ctrl</kbd>+<kbd>Z</kbd> отмена · '
   + '<kbd>Delete</kbd> удалить · <kbd>Esc</kbd> отмена · <kbd>ПКМ</kbd> камера';

@@ -7,6 +7,7 @@
 //   для модулей одного уровня), по высоте — к верхним плоскостям соседей;
 // • Q/E — поворот на 90°, Delete — удалить, Ctrl+D — дублировать выбранный
 //   модуль (сдвиг на его ширину — ряд модулей одним нажатием);
+// • параметры поставленного модуля редактируются на месте (rebuildEntry);
 // • Ctrl+Z / Ctrl+Shift+Z (или Ctrl+Y) — отмена/возврат: снапшоты serialize()
 //   до каждого действия (постановка, перетаскивание, поворот, удаление, очистка);
 // • параметры партии фиксируются при установке (варианты однотипных модулей);
@@ -600,6 +601,47 @@ export class Constructor {
     this.entries = this.entries.filter((x) => x !== e);
     this.select(null);
     this._commit(pre);
+  }
+
+  /**
+   * Пересобирает модуль на месте с новыми параметрами: позиция, поворот
+   * и выбор сохраняются, геометрия и AABB строятся заново.
+   */
+  async rebuildEntry(entry) {
+    if (this.busy) { this.requestRebuild(entry); return; }
+    this.busy = true;
+    try {
+      const g = await this.build(entry.part, entry.opts);
+      const localBox = this.localBoxOf(g);
+      g.position.set(entry.x, entry.y, entry.z);
+      g.rotation.y = entry.ry;
+      g.traverse((o) => { if (o.isMesh && o.name === 'Ceiling') o.visible = false; });
+      this.group.remove(entry.group);
+      entry.group.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+      this.group.add(g);
+      entry.group = g;
+      entry.localBox = localBox;
+      entry.box = this.boxAt(entry.localBox, entry.x, entry.y, entry.z, entry.ry);
+      entry.label = g.name || entry.part;
+      if (this.selected === entry) {
+        this.box.copy(entry.box);
+        this.helper.visible = true;
+        this.helper.updateMatrixWorld(true);
+      }
+    } finally {
+      this.busy = false;
+    }
+    this.notify();
+  }
+
+  /** Пересборка по следу за изменением слайдера: отложено и без гонок. */
+  requestRebuild(entry) {
+    if (this._rbTimer) clearTimeout(this._rbTimer);
+    this._rbTimer = setTimeout(() => {
+      this._rbTimer = 0;
+      if (this.busy) { this.requestRebuild(entry); return; }
+      this.rebuildEntry(entry);
+    }, 60);
   }
 
   /**
