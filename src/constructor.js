@@ -1,0 +1,641 @@
+// КОНСТРУКТОР СЦЕНЫ: расстановка модулей мышью с привязкой.
+//
+// • каталог партий → «кисть»: призрак модуля следует за курсором;
+// • ЛКМ — поставить модуль, Esc — закончить;
+// • без кисти ЛКМ — выбрать модуль (клик) и тащить его мышью;
+// • привязка: сетка 0.5 м + края AABB соседних модулей (стык в стык, только
+//   для модулей одного уровня), по высоте — к верхним плоскостям соседей;
+// • Q/E — поворот на 90°, Delete — удалить, кнопки — выше/ниже;
+// • параметры партии фиксируются при установке (варианты однотипных модулей);
+// • сохранение/загрузка сцены в JSON, перекраска при смене общих текстур.
+//
+// Модуль не знает про UI: строит геометрию через переданный build(id, opts),
+// сообщает об изменениях через onChange(this).
+
+import * as THREE from 'three';
+
+const GRID = 0.5;          // шаг сетки по X/Z, м
+const LEVEL_STEP = 0.25;   // шаг по высоте, м
+const SNAP_DIST = 1.1;     // дистанция притяжения к краю соседа, м
+const SNAP_Y = 0.35;       // притяжение к верхней плоскости, м
+const HOOK_DIST = 0.7;     // дистанция притяжения штекера к розетке (проёму), м
+const DRAG_PX = 3;         // порог начала перетаскивания, px
+
+export class Constructor {
+  /**
+   * @param {object} o
+   * @param {THREE.Scene} o.scene
+   * @param {THREE.PerspectiveCamera} o.camera
+   * @param {OrbitControls} o.controls
+   * @param {HTMLCanvasElement} o.canvas
+   * @param {(id:string, opts?:object)=>Promise<THREE.Group>} o.build
+   * @param {(id:string)=>object} [o.captureOpts]  снимок параметров партии
+   * @param {(id:string, opts?:object)=>object} [o.hooks] точки стыковки партии
+   * @param {(self:Constructor)=>void} [o.onChange]
+   */
+  constructor({ scene, camera, controls, canvas, build, captureOpts, hooks, onChange }) {
+    this.scene = scene;
+    this.camera = camera;
+    this.controls = controls;
+    this.canvas = canvas;
+    this.build = build;
+    this.captureOpts = captureOpts || null;
+    this.hooks = hooks || null;
+    this.onChange = onChange || (() => {});
+
+    this.enabled = false;
+    this.entries = [];
+    this.brushId = null;
+    this.brushOpts = null;
+    this.brushToken = 0;
+    this.ghost = null;
+    this.ghostLocalBox = null;
+    this.selected = null;
+    this.level = 0;
+    this.busy = false;
+    this.drag = null;
+    this.pending = null;
+    this.lastPointer = null;
+    this.ghostMatCache = new Map();
+
+    this.group = new THREE.Group();
+    this.group.name = 'Assembly';
+    scene.add(this.group);
+
+    this.raycaster = new THREE.Raycaster();
+    this.plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    this._v = new THREE.Vector3();
+
+    // рамка выделения
+    this.box = new THREE.Box3();
+    this.helper = new THREE.Box3Helper(this.box, 0x5ad2ff);
+    this.helper.material.depthTest = false;
+    this.helper.material.transparent = true;
+    this.helper.material.opacity = 0.95;
+    this.helper.renderOrder = 998;
+    this.helper.visible = false;
+    scene.add(this.helper);
+
+    // маркер точки установки
+    this.marker = new THREE.Mesh(
+      new THREE.RingGeometry(0.26, 0.36, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0x5ad2ff, side: THREE.DoubleSide, transparent: true,
+        opacity: 0.9, depthWrite: false,
+      }),
+    );
+    this.marker.rotation.x = -Math.PI / 2;
+    this.marker.visible = false;
+    this.marker.raycast = () => {};
+    scene.add(this.marker);
+
+    this.onPointerDown = this.onPointerDown.bind(this);
+    this.onPointerMove = this.onPointerMove.bind(this);
+    this.onPointerUp = this.onPointerUp.bind(this);
+    this.onKeyDown = this.onKeyDown.bind(this);
+
+    canvas.addEventListener('pointerdown', this.onPointerDown);
+    canvas.addEventListener('pointermove', this.onPointerMove);
+    addEventListener('pointerup', this.onPointerUp);
+    addEventListener('keydown', this.onKeyDown);
+  }
+
+  /* ---------------------------------------------------------- режим -- */
+
+  setEnabled(on) {
+    this.enabled = !!on;
+    this.controls.mouseButtons = on
+      ? { LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE }
+      : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    this.controls.touches = on
+      ? { ONE: null, TWO: THREE.TOUCH.DOLLY_PAN }
+      : { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    if (!on) {
+      this.setBrush(null);
+      this.select(null);
+      this.marker.visible = false;
+    }
+  }
+
+  /* ------------------------------------------------------- геометрия -- */
+
+  /** AABB модуля при повороте ry и позиции (x,y,z) — без обхода мешей. */
+  boxAt(localBox, x, y, z, ry) {
+    const m = new THREE.Matrix4().makeRotationY(ry);
+    m.setPosition(x, y, z);
+    return localBox.clone().applyMatrix4(m);
+  }
+
+  localBoxOf(group) {
+    return new THREE.Box3().setFromObject(group);
+  }
+
+  async addModule(partId, x = 0, y = 0, z = 0, ry = 0, opts = null) {
+    const group = await this.build(partId, opts);
+    // локальный AABB — до применения трансформаций
+    const localBox = this.localBoxOf(group);
+    group.position.set(x, y, z);
+    group.rotation.y = ry;
+    if (group.userData && group.userData.stats == null) {
+      group.userData.stats = { meshes: 0, tris: 0 };
+    }
+    // интерьеры: прячем потолок, как в режиме просмотра
+    group.traverse((o) => { if (o.isMesh && o.name === 'Ceiling') o.visible = false; });
+
+    this.group.add(group);
+    const entry = {
+      part: partId, group, localBox,
+      x, y, z, ry, opts: opts ? { ...opts } : null,
+      box: this.boxAt(localBox, x, y, z, ry),
+      label: group.name || partId,
+    };
+    this.entries.push(entry);
+    this.notify();
+    return entry;
+  }
+
+  /* ---------------------------------------------------------- кисть -- */
+
+  makeGhostReal(group) {
+    group.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = false;
+      o.receiveShadow = false;
+      o.raycast = () => {};
+      const src = o.material;
+      if (!src) return;
+      let mat = this.ghostMatCache.get(src.uuid);
+      if (!mat) {
+        mat = src.clone();
+        mat.transparent = true;
+        mat.opacity = 0.42;
+        mat.depthWrite = false;
+        this.ghostMatCache.set(src.uuid, mat);
+      }
+      o.material = mat;
+    });
+    return group;
+  }
+
+  clearGhost() {
+    if (!this.ghost) return;
+    this.scene.remove(this.ghost);
+    this.ghost.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+    this.ghost = null;
+    this.ghostLocalBox = null;
+    this.marker.visible = false;
+  }
+
+  async setBrush(partId) {
+    this.brushToken += 1;
+    const token = this.brushToken;
+    this.clearGhost();
+    this.brushId = partId || null;
+    if (!partId) { this.notify(); return; }
+
+    this.brushOpts = this.captureOpts ? this.captureOpts(partId) : null;
+    const g = await this.build(partId, this.brushOpts);
+    if (token !== this.brushToken) {
+      g.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+      return;
+    }
+    this.ghostLocalBox = this.localBoxOf(g);
+    this.ghost = this.makeGhostReal(g);
+    this.scene.add(this.ghost);
+    this.ghost.position.set(0, this.level, 0);
+    this.notify();
+  }
+
+  updateGhost() {
+    if (!this.ghost || !this.lastPointer) return;
+    const p = this.groundPoint(this.lastPointer);
+    if (!p) return;
+    const s = this.snap(this.ghost, this.ghostLocalBox, p.x, p.z, this.level, this.ghost.rotation.y, {
+      snapY: true, partId: this.brushId, partOpts: this.brushOpts,
+    });
+    this.marker.position.set(s.x, s.y + 0.012, s.z);
+    this.marker.visible = true;
+  }
+
+  /* ---------------------------------------------------------- привязка -- */
+
+  /**
+   * Возвращает ближайшую «прилипшую» позицию.
+   * Края: двигаемый AABB стыкуется с AABB соседей по X и Z.
+   * Высота: к верхней плоскости соседа, если рядом.
+   */
+  snap(obj, localBox, rawX, rawZ, rawY, ry, { exclude = null, snapY = false, partId = null, partOpts = null } = {}) {
+    const box = this.boxAt(localBox, rawX, rawY, rawZ, ry);
+    const offMinX = box.min.x - rawX;
+    const offMaxX = box.max.x - rawX;
+    const offMinZ = box.min.z - rawZ;
+    const offMaxZ = box.max.z - rawZ;
+
+    let bx = null;
+    let bxd = SNAP_DIST;
+    let bz = null;
+    let bzd = SNAP_DIST;
+    let by = null;
+    let byd = SNAP_Y;
+
+    const overlap = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0);
+
+    for (const e of this.entries) {
+      if (e === exclude) continue;
+      const b = e.box;
+
+      // стыкуем только модули одного уровня — иначе этаж «прыгал» бы вбок
+      // над нижним этажом вместо того, чтобы встать ровно
+      const yOverlap = overlap(b.min.y, b.max.y, box.min.y, box.max.y);
+      const minH = Math.min(b.max.y - b.min.y, box.max.y - box.min.y);
+      const sameLevel = yOverlap > Math.min(0.5, minH * 0.35);
+
+      // стык по X — если модули стоят на одной линии (Z рядом или перекрываются)
+      if (sameLevel && b.max.z > box.min.z - 0.6 && b.min.z < box.max.z + 0.6) {
+        for (const c of [b.min.x - offMaxX, b.max.x - offMinX]) {
+          const d = Math.abs(c - rawX);
+          if (d < bxd) { bxd = d; bx = c; }
+        }
+      }
+      // стык по Z — только при реальном перекрытии по X:
+      // иначе у торца соседа модуль «дёргался» бы вбок
+      if (sameLevel && overlap(b.min.x, b.max.x, box.min.x, box.max.x) > 0.05) {
+        for (const c of [b.min.z - offMaxZ, b.max.z - offMinZ]) {
+          const d = Math.abs(c - rawZ);
+          if (d < bzd) { bzd = d; bz = c; }
+        }
+      }
+      // выравнивание по внешним граням (угол безщели): грань к грани разрешаем,
+      // когда модуль не длиннее соседа по этой оси — иначе совпадение граней
+      // означало бы наложение, а не стык
+      if (sameLevel && box.max.x - box.min.x <= b.max.x - b.min.x + 0.01) {
+        for (const c of [b.min.x - offMinX, b.max.x - offMaxX]) {
+          const d = Math.abs(c - rawX);
+          if (d < bxd) { bxd = d; bx = c; }
+        }
+      }
+      if (sameLevel && box.max.z - box.min.z <= b.max.z - b.min.z + 0.01) {
+        for (const c of [b.min.z - offMinZ, b.max.z - offMaxZ]) {
+          const d = Math.abs(c - rawZ);
+          if (d < bzd) { bzd = d; bz = c; }
+        }
+      }
+      // постановка на верхнюю плоскость — только рядом по XZ
+      if (snapY
+        && b.max.x > box.min.x - 1.0 && b.min.x < box.max.x + 1.0
+        && b.max.z > box.min.z - 1.0 && b.min.z < box.max.z + 1.0) {
+        const d = Math.abs(b.max.y - rawY);
+        if (d < byd) { byd = d; by = b.max.y; }
+      }
+    }
+
+    let x = bx !== null ? bx : Math.round(rawX / GRID) * GRID;
+    let z = bz !== null ? bz : Math.round(rawZ / GRID) * GRID;
+    let y = by !== null ? by : Math.round(rawY / LEVEL_STEP) * LEVEL_STEP;
+    if (y < 0) y = 0;
+
+    obj.position.set(x, y, z);
+
+    // окно/дверь притягиваются точно в проём (имеет приоритет над сеткой)
+    if (partId && this.snapToOpening(obj, x, y, z, ry, partId, partOpts, exclude)) {
+      x = obj.position.x; y = obj.position.y; z = obj.position.z;
+    }
+
+    return { x, y, z };
+  }
+
+  /**
+   * Привязывает объект (или призрак) к проёму стены, если он рядом.
+   * Окно/дверь «встают» ровно в проём по центру и по высоте.
+   * @returns {boolean} true — если притянуло
+   */
+  snapToOpening(obj, x, y, z, ry, id, opts, exclude) {
+    if (!this.hooks || !id) return false;
+    const mine = this.hooks(id, opts);
+    if (!mine || !mine.plugs.length) return false;
+
+    const plug = mine.plugs[0];
+    const m = new THREE.Matrix4().makeRotationY(ry);
+    m.setPosition(x, y, z);
+    const plugWorld = new THREE.Vector3(plug.x, plug.y, plug.z).applyMatrix4(m);
+
+    let best = null;
+    let bestD = HOOK_DIST;
+    for (const e of this.entries) {
+      if (e === exclude) continue;
+      const theirs = this.hooks(e.part, e.opts);
+      if (!theirs || !theirs.sockets.length) continue;
+      const em = new THREE.Matrix4().makeRotationY(e.ry);
+      em.setPosition(e.x, e.y, e.z);
+      for (const s of theirs.sockets) {
+        if (plug.w > s.w + 0.01 || plug.h > s.h + 0.01) continue;
+        const sw = new THREE.Vector3(s.x, s.y, s.z).applyMatrix4(em);
+        const d = plugWorld.distanceTo(sw);
+        if (d < bestD) { bestD = d; best = { sw, s, e }; }
+      }
+    }
+    if (!best) return false;
+    // окно встаёт ровно в проём: центр по центру, по высоте — на место
+    const dx = best.sw.x - plugWorld.x;
+    const dy = best.sw.y - plugWorld.y;
+    const dz = best.sw.z - plugWorld.z;
+    obj.position.set(x + dx, y + dy, z + dz);
+    return true;
+  }
+
+  /* ---------------------------------------------------------- мышь -- */
+
+  ndc(e) {
+    const r = this.canvas.getBoundingClientRect();
+    return new THREE.Vector2(
+      ((e.clientX - r.left) / r.width) * 2 - 1,
+      -((e.clientY - r.top) / r.height) * 2 + 1,
+    );
+  }
+
+  groundPoint(e) {
+    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    const hit = this.raycaster.ray.intersectPlane(this.plane, this._v);
+    return hit ? { x: this._v.x, z: this._v.z } : null;
+  }
+
+  pickEntry(e) {
+    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    const hits = this.raycaster.intersectObjects(this.group.children, true);
+    for (const h of hits) {
+      let o = h.object;
+      while (o.parent && o.parent !== this.group) o = o.parent;
+      if (o.parent === this.group) {
+        const entry = this.entries.find((en) => en.group === o);
+        if (entry) return entry;
+      }
+    }
+    return null;
+  }
+
+  onPointerDown(e) {
+    if (!this.enabled || e.button !== 0) return;
+    this.lastPointer = { clientX: e.clientX, clientY: e.clientY };
+
+    if (this.brushId) {
+      this.updateGhost();
+      this.place();
+      return;
+    }
+
+    const entry = this.pickEntry(e);
+    if (entry) {
+      this.select(entry);
+      const p = this.groundPoint(e);
+      if (p) {
+        this.pending = {
+          entry, sx: e.clientX, sy: e.clientY,
+          offX: entry.x - p.x, offZ: entry.z - p.z,
+        };
+      }
+    } else {
+      this.select(null);
+    }
+  }
+
+  onPointerMove(e) {
+    if (!this.enabled) return;
+    this.lastPointer = { clientX: e.clientX, clientY: e.clientY };
+
+    if (this.pending && !this.drag) {
+      if (Math.hypot(e.clientX - this.pending.sx, e.clientY - this.pending.sy) > DRAG_PX) {
+        this.drag = this.pending;
+        this.canvas.style.cursor = 'grabbing';
+      }
+    }
+
+    if (this.drag) {
+      const p = this.groundPoint(e);
+      if (!p) return;
+      const { entry } = this.drag;
+      const s = this.snap(entry.group, entry.localBox,
+        p.x + this.drag.offX, p.z + this.drag.offZ, entry.y, entry.ry,
+        { exclude: entry, snapY: false, partId: entry.part, partOpts: entry.opts });
+      entry.x = s.x; entry.z = s.z;
+      entry.y = s.y;
+      entry.group.position.y = entry.y;
+      entry.box = this.boxAt(entry.localBox, entry.x, entry.y, entry.z, entry.ry);
+      this.box.copy(entry.box);
+      this.helper.updateMatrixWorld(true);
+      this.notify();
+      return;
+    }
+
+    if (this.ghost) this.updateGhost();
+  }
+
+  onPointerUp() {
+    if (this.drag || this.pending) {
+      this.canvas.style.cursor = '';
+      this.drag = null;
+      this.pending = null;
+      this.notify();
+    }
+  }
+
+  onKeyDown(e) {
+    if (!this.enabled) return;
+    const tag = (e.target && e.target.tagName) || '';
+    if (/^(INPUT|SELECT|TEXTAREA)$/.test(tag)) return;
+
+    if (e.key === 'Escape') {
+      if (this.brushId) this.setBrush(null);
+      else this.select(null);
+      return;
+    }
+    if (e.key === 'q' || e.key === 'Q' || e.key === 'й' || e.key === 'Й') { this.rotate(-1); return; }
+    if (e.key === 'e' || e.key === 'E' || e.key === 'у' || e.key === 'У') { this.rotate(1); return; }
+    if (e.key === 'Delete' || e.key === 'Backspace') { this.deleteSelected(); e.preventDefault(); }
+  }
+
+  /* ------------------------------------------------------- действия -- */
+
+  async place() {
+    if (!this.ghost || !this.brushId || this.busy) return null;
+    this.busy = true;
+    const { x, y, z } = this.ghost.position;
+    const ry = this.ghost.rotation.y;
+    try {
+      const entry = await this.addModule(this.brushId, x, y, z, ry, this.brushOpts);
+      return entry;
+    } catch (err) {
+      console.error('Не удалось поставить модуль', err);
+      return null;
+    } finally {
+      this.busy = false;
+      this.notify();
+    }
+  }
+
+  select(entry) {
+    this.selected = entry || null;
+    if (this.selected) {
+      this.box.copy(this.selected.box);
+      this.helper.visible = true;
+      this.helper.updateMatrixWorld(true);
+    } else {
+      this.helper.visible = false;
+    }
+    this.notify();
+  }
+
+  rotate(dir) {
+    const d = dir * Math.PI / 2;
+    if (this.selected) {
+      const e = this.selected;
+      e.ry += d;
+      e.group.rotation.y = e.ry;
+      e.box = this.boxAt(e.localBox, e.x, e.y, e.z, e.ry);
+      this.box.copy(e.box);
+      this.helper.updateMatrixWorld(true);
+      this.notify();
+    } else if (this.ghost) {
+      this.ghost.rotation.y += d;
+      this.updateGhost();
+    }
+  }
+
+  lift(dy) {
+    if (this.selected) {
+      const e = this.selected;
+      e.y = Math.max(0, e.y + dy);
+      e.group.position.y = e.y;
+      e.box = this.boxAt(e.localBox, e.x, e.y, e.z, e.ry);
+      this.box.copy(e.box);
+      this.helper.updateMatrixWorld(true);
+      this.notify();
+    } else {
+      this.level = Math.max(0, this.level + dy);
+      if (this.ghost) {
+        this.ghost.position.y = this.level;
+        this.updateGhost();
+      }
+      this.notify();
+    }
+  }
+
+  deleteSelected() {
+    if (!this.selected) return;
+    const e = this.selected;
+    this.group.remove(e.group);
+    e.group.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+    this.entries = this.entries.filter((x) => x !== e);
+    this.select(null);
+  }
+
+  clear() {
+    for (const e of this.entries) {
+      this.group.remove(e.group);
+      e.group.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+    }
+    this.entries = [];
+    this.select(null);
+    this.notify();
+  }
+
+  /**
+   * Пересобирает расставленные модули с текущими материалами
+   * (после смены общих текстур), сохраняя позиции и выбор.
+   */
+  async restyle() {
+    if (!this.entries.length && !this.brushId) return;
+    if (this.busy) return;
+    this.busy = true;
+    const sel = this.selected;
+    const ghostPos = this.ghost ? this.ghost.position.clone() : null;
+    const ghostRy = this.ghost ? this.ghost.rotation.y : 0;
+    try {
+      for (const e of this.entries) {
+        const g = await this.build(e.part, e.opts);
+        const localBox = this.localBoxOf(g);
+        g.position.set(e.x, e.y, e.z);
+        g.rotation.y = e.ry;
+        g.traverse((o) => { if (o.isMesh && o.name === 'Ceiling') o.visible = false; });
+        this.group.remove(e.group);
+        e.group.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+        this.group.add(g);
+        e.group = g;
+        e.localBox = localBox;
+        e.box = this.boxAt(e.localBox, e.x, e.y, e.z, e.ry);
+      }
+      if (sel) {
+        this.box.copy(sel.box);
+        this.helper.visible = true;
+        this.helper.updateMatrixWorld(true);
+      }
+    } finally {
+      this.busy = false;
+    }
+
+    // призрак тоже перекрашиваем
+    if (this.brushId) {
+      await this.setBrush(this.brushId);
+      if (this.ghost && ghostPos) {
+        this.ghost.position.copy(ghostPos);
+        this.ghost.rotation.y = ghostRy;
+      }
+    }
+    this.notify();
+  }
+
+  /* -------------------------------------------------------- сцена -- */
+
+  serialize() {
+    return {
+      version: 1,
+      grid: GRID,
+      modules: this.entries.map((e) => ({
+        part: e.part, x: +e.x.toFixed(3), y: +e.y.toFixed(3), z: +e.z.toFixed(3),
+        ry: +e.ry.toFixed(4),
+        ...(e.opts ? { opts: e.opts } : {}),
+      })),
+    };
+  }
+
+  async load(data) {
+    const modules = Array.isArray(data) ? data : (data && data.modules) || [];
+    this.clear();
+    for (const m of modules) {
+      if (!m || !m.part) continue;
+      await this.addModule(m.part, m.x ?? 0, m.y ?? 0, m.z ?? 0, m.ry ?? 0, m.opts || null);
+    }
+    this.fit();
+    this.notify();
+  }
+
+  get count() { return this.entries.length; }
+
+  fit() {
+    const b = this.bounds();
+    const sphere = b.getBoundingSphere(new THREE.Sphere());
+    const fov = THREE.MathUtils.degToRad(this.camera.fov);
+    const dist = Math.max(sphere.radius / Math.sin(fov / 2) * 1.35, 4.5);
+    this.controls.target.set(sphere.center.x, b.min.y + (b.max.y - b.min.y) * 0.45, sphere.center.z);
+    const dir = new THREE.Vector3(0.62, 0.48, 0.78).normalize();
+    this.camera.position.copy(this.controls.target).addScaledVector(dir, dist);
+    this.camera.lookAt(this.controls.target);
+    this.controls.maxDistance = Math.max(90, dist * 2.4);
+    this.controls.minDistance = Math.max(1.2, dist * 0.04);
+    this.controls.update();
+  }
+
+  /** Габариты всей сборки (или площадка по умолчанию). */
+  bounds() {
+    const b = new THREE.Box3();
+    if (this.entries.length) {
+      for (const e of this.entries) b.union(e.box);
+    } else {
+      b.set(new THREE.Vector3(-4, 0, -4), new THREE.Vector3(4, 3, 4));
+    }
+    return b;
+  }
+
+  notify() {
+    this.onChange(this);
+  }
+}

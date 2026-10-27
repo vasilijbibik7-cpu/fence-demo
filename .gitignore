@@ -1,0 +1,14 @@
+# зависимости и кэш
+node_modules/
+.cache/
+
+# сгенерированное (пересобирается: node tools/build-unity-package.mjs)
+export/
+
+# сырые исходные паки ambientCG (обрабатываются tools/import-textures.ps1,
+# в демо не используются — рабочие наборы лежат в assets/textures/)
+assets/_raw/
+
+# служебное
+.DS_Store
+Thumbs.db

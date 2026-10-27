@@ -1,0 +1,16 @@
+Текстуры модуля забора
+======================
+
+Fence007B (сварная сетка-решётка)  https://ambientcg.com/view?id=Fence007B
+Fence008C (квадратная сетка)         https://ambientcg.com/view?id=Fence008C
+Fence001  (сетка-рабица)              https://ambientcg.com/view?id=Fence001
+Metal003  (сталь царапаная)           https://ambientcg.com/view?id=Metal003
+Metal009  (сталь шлифованная)         https://ambientcg.com/view?id=Metal009
+
+Все ассеты загружены с ambientCG.com и распространяются по лицензии
+
+    CC0 1.0 Universal (Public Domain Dedication)
+
+Атрибуция не требуется, но приветствуется.
+
+Полный текст лицензии: https://creativecommons.org/publicdomain/zero/1.0/

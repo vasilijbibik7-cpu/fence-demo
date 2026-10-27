@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Металлоконструкции — библиотека партий three.js → Unity</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; height:100%; background:#11161c;
+    font-family:'Segoe UI', Arial, sans-serif; touch-action:none; }
+  #c { display:block; width:100%; height:100%; }
+
+  .panel { position:fixed; top:14px; left:14px; z-index:10; width:290px; padding:14px 16px 16px;
+    color:#dfe6ec; background:rgba(18,23,29,.92); border:1px solid #3a4650; border-radius:12px;
+    box-shadow:0 10px 40px rgba(0,0,0,.55); font-size:13px; max-height:calc(100% - 28px); overflow:auto; }
+  .panel h1 { margin:0 0 2px; font-size:15px; letter-spacing:.4px; color:#9fd3ff; }
+  .panel .sub { margin:0 0 12px; font-size:11px; color:#7d8b97; }
+  .panel h2 { margin:14px 0 6px; font-size:11px; text-transform:uppercase; letter-spacing:1px;
+    color:#5f7280; border-top:1px solid #2a333c; padding-top:10px; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:7px 0; }
+  .row label { flex:0 0 auto; color:#b7c4ce; }
+  .row .val { flex:0 0 62px; text-align:right; color:#ffd08a; font-variant-numeric:tabular-nums; }
+  select, input[type=range] { width:100%; }
+  select { background:#1c242c; color:#dfe6ec; border:1px solid #3a4650; border-radius:6px;
+    padding:5px 7px; font-size:12px; }
+  input[type=range] { accent-color:#5aa9e6; height:20px; }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:7px; margin-top:10px; }
+  #btn-fit { width:100%; }
+  details#global-materials { margin-top:14px; border-top:1px solid #2a333c; padding-top:10px; }
+  details#global-materials > summary { cursor:pointer; font-size:11px; text-transform:uppercase;
+    letter-spacing:1px; color:#5f7280; list-style:none; display:flex; gap:8px; align-items:center; }
+  details#global-materials > summary::-webkit-details-marker { display:none; }
+  details#global-materials > summary::before { content:'▸'; color:#5aa9e6; font-size:10px; }
+  details#global-materials[open] > summary::before { content:'▾'; }
+  details#global-materials > summary .hint { text-transform:none; letter-spacing:0; color:#4c5a66; }
+  details#global-materials[open] > summary { margin-bottom:8px; }
+  button { font-size:12px; padding:9px 8px; cursor:pointer; color:#eaf2f8; border-radius:8px;
+    border:1px solid #3d5668; background:linear-gradient(180deg,#2a3945,#1d272f); }
+  button:hover { filter:brightness(1.22); border-color:#5aa9e6; }
+  button.primary { grid-column:1 / -1; color:#06212f; font-weight:600;
+    background:linear-gradient(180deg,#8fd0ff,#4b9ede); border-color:#4b9ede; }
+  .note { margin-top:10px; font-size:11px; line-height:1.5; color:#7d8b97; }
+  .note code { color:#9fd3ff; }
+  .modebar { display:flex; gap:6px; margin:4px 0 2px; }
+  .modebar button { flex:1; padding:8px 6px; }
+  .modebar button.on { color:#06212f; font-weight:600;
+    background:linear-gradient(180deg,#8fd0ff,#4b9ede); border-color:#4b9ede; box-shadow:0 0 12px #4b9ede66; }
+  #build-block .btns { grid-template-columns:1fr 1fr; }
+  #build-block .btns .wide { grid-column:1 / -1; }
+  #build-stats { color:#8fd0ff; }
+  #build-stats b { color:#ffd08a; }
+  #build-stats .dim { color:#6f8090; }
+
+  #hud { position:fixed; top:14px; right:14px; z-index:10; text-align:right; color:#cfe0ec;
+    font-size:12px; line-height:1.7; background:rgba(18,23,29,.8); border:1px solid #333f49;
+    border-radius:10px; padding:10px 14px; }
+  #hud b { color:#ffd08a; }
+  #hint { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); z-index:10;
+    color:#aebcc7; font-size:12px; background:rgba(18,23,29,.75); border:1px solid #333f49;
+    border-radius:9px; padding:7px 14px; }
+  kbd { background:#00000066; border:1px solid #5b6b78; border-radius:4px; padding:1px 6px; font-size:11px; }
+
+  #busy { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:30;
+    display:none; padding:14px 22px; background:rgba(12,16,20,.95); border:1px solid #4b9ede;
+    border-radius:10px; color:#cfe6f7; font-size:14px; box-shadow:0 12px 40px rgba(0,0,0,.6); }
+  #boot { position:fixed; inset:0; z-index:40; display:flex; align-items:center; justify-content:center;
+    background:#11161c; color:#9fd3ff; font-size:15px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three.module.js",
+  "three/addons/": "./vendor/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="panel">
+  <h1>Металлоконструкции</h1>
+  <p class="sub">Библиотека партий three.js → сборка в Unity</p>
+
+  <div class="modebar">
+    <button id="mode-view" class="on" title="Осмотр отдельного модуля">Библиотека</button>
+    <button id="mode-build" title="Расстановка модулей мышью">Конструктор</button>
+  </div>
+
+  <div id="view-block">
+  <h2>Объект</h2>
+  <select id="part"></select>
+  <div class="btns" style="margin-top:8px">
+    <button id="btn-fit">⤢ В фокус</button>
+  </div>
+
+  <h2>Параметры</h2>
+  <div id="controls"></div>
+
+  <div id="panel-mode-block">
+    <div class="row" style="margin-top:8px"><label>Панель</label></div>
+    <select id="panel-mode">
+      <option value="geo">Геометрия — прутки (по умолчанию)</option>
+      <option value="alpha">Альфа-текстура (лёгкая, для дальних планов)</option>
+    </select>
+  </div>
+  </div>
+
+  <div id="build-block" hidden>
+    <h2>Каталог модулей</h2>
+    <select id="build-part"></select>
+    <div class="btns" style="margin-top:8px">
+      <button id="build-add" class="primary">＋ Взять модуль</button>
+    </div>
+    <p class="note" style="margin-top:8px">
+      Выберите модуль — призрак следует за курсором. <kbd>ЛКМ</kbd> поставить,
+      <kbd>Esc</kbd> закончить. Без кисти <kbd>ЛКМ</kbd> — выбрать и тащить.
+    </p>
+    <h2>Выбранный модуль</h2>
+    <div class="btns">
+      <button id="build-rot-l" title="Повернуть против часовой стрелки (Q)">⟲ 90°</button>
+      <button id="build-rot-r" title="Повернуть по часовой стрелке (E)">⟳ 90°</button>
+      <button id="build-up" title="Поднять на 0.25 м">▲ Выше</button>
+      <button id="build-down" title="Опустить на 0.25 м">▼ Ниже</button>
+      <button id="build-del" title="Удалить выбранный модуль (Delete)">✕ Удалить</button>
+      <button id="build-clear" title="Очистить сцену">Очистить</button>
+    </div>
+
+    <h2>Сцена</h2>
+    <div class="btns">
+      <button id="build-save">💾 Сохранить .json</button>
+      <button id="build-load">📂 Загрузить .json</button>
+      <button id="build-fit" class="primary">⤢ Вся сцена</button>
+    </div>
+    <input type="file" id="build-file" accept=".json,application/json" style="display:none">
+    <p class="note" id="build-stats">Модулей: 0</p>
+  </div>
+
+  <details id="global-materials">
+    <summary>Общие текстуры <span class="hint">для всех модулей</span></summary>
+
+    <div class="row" style="margin-top:10px"><label>Решётка (альфа)</label></div>
+    <select id="grate-set"></select>
+    <div class="row" style="margin-top:8px"><label>Каркас / прутки</label></div>
+    <select id="frame-set"></select>
+    <div class="row" style="margin-top:10px">
+      <label>Масштаб сетки</label><span class="val" id="grate-tile-val">0.80 м</span>
+    </div>
+    <input type="range" id="grate-tile" min="0.3" max="2" step="0.05" value="0.8">
+    <div class="row"><label>Ячейка ≈</label><span class="val" id="cell">—</span></div>
+    <div class="row"><label>Масштаб каркаса</label><span class="val" id="frame-tile-val">0.50 м</span></div>
+    <input type="range" id="frame-tile" min="0.15" max="1.5" step="0.05" value="0.5">
+
+    <div id="building-block">
+      <div class="row" style="margin-top:8px"><label>Фасад / поверхность</label></div>
+      <select id="surface-set"></select>
+      <div class="row" style="margin-top:8px"><label>Металл конструкций</label></div>
+      <select id="metal-set"></select>
+      <div class="row" style="margin-top:8px"><label>Поликарбонат</label></div>
+      <select id="poly-set"></select>
+      <div class="row" style="margin-top:8px"><label>Пластик</label></div>
+      <select id="plastic-set"></select>
+      <div class="row" style="margin-top:8px"><label>Асфальт</label></div>
+      <select id="asphalt-set"></select>
+      <div class="row" style="margin-top:8px"><label>Стены комнат</label></div>
+      <select id="wall-set"></select>
+      <div class="row" style="margin-top:8px"><label>Пол комнат</label></div>
+      <select id="floor-set"></select>
+      <div class="row" style="margin-top:8px"><label>Цвет неона</label></div>
+      <select id="neon-color"></select>
+      <div class="row" style="margin-top:8px">
+        <label>Свечение неона</label>
+        <input type="checkbox" id="bloom" checked style="width:auto">
+      </div>
+      <div class="row"><label>Сила свечения</label><span class="val" id="bloom-strength-val">0.55</span></div>
+      <input type="range" id="bloom-strength" min="0" max="1.5" step="0.05" value="0.55">
+    </div>
+  </details>
+
+  <h2>Экспорт</h2>
+  <div class="btns">
+    <button id="btn-unity" class="primary">⬇ Unity-пакет (.zip)</button>
+    <button id="btn-obj">⬇ OBJ + текстуры</button>
+    <button id="btn-glb">⬇ GLB (с альфой)</button>
+    <button id="btn-config">⧉ Конфиг модуля</button>
+  </div>
+  <p class="note" id="mode-note" hidden>
+    В конструкторе экспортируется <b>вся сцена</b>: каждый модуль ляжет отдельным
+    <code>.obj</code> со своим смещением/поворотом и общим набором текстур.
+  </p>
+  <p class="note">
+    Unity-пакет = <code>Assets/MetalParts/</code> с OBJ всех партий, PBR-текстурами
+    (Albedo / Normal / Mask), <code>catalog.json</code> и C#-скриптом
+    <code>MetalPartsSetup.cs</code>, который сам расставит карты по материалам URP/HDRP.
+  </p>
+  <p class="note">
+    Готовый пакет, собранный без браузера:<br>
+    <a id="link-unity" href="./export/metal-parts-unity-package.zip" download
+       style="color:#8fd0ff">⬇ export/metal-parts-unity-package.zip</a><br>
+    <span style="color:#64727e">собран: <code>node tools/build-unity-package.mjs</code></span>
+  </p>
+</div>
+
+<div id="hud">
+  <div id="stat">—</div>
+  <div style="color:#6f8090;font-size:11px">PBR-текстуры: ambientCG (CC0)</div>
+</div>
+
+<div id="hint">
+  <kbd>ЛКМ</kbd> вращение · <kbd>колесо</kbd> зум · <kbd>ПКМ</kbd> панорама
+</div>
+
+<div id="busy"></div>
+<div id="boot">Загрузка three.js…</div>
+
+<script>
+// Ловушка ошибок — показывает причину прямо на экране.
+window.addEventListener('error', function (e) {
+  var d = 'msg=' + (e.message || '(пусто)');
+  d += ' | file=' + (e.filename || '(нет)') + ':' + (e.lineno || '?');
+  if (e.error && e.error.stack) d += ' | stack=' + String(e.error.stack).slice(0, 400);
+  var b = document.getElementById('boot');
+  if (b) { b.style.display = 'flex'; b.style.flexDirection = 'column'; b.style.padding = '30px';
+    b.style.textAlign = 'center';
+    b.innerHTML = '<b style="color:#ff8a7a">Ошибка запуска</b><br><code style="font-size:11px;'
+      + 'word-break:break-all;color:#cfe6f7">' + d + '</code>'; }
+}, true);
+window.addEventListener('unhandledrejection', function (e) {
+  var b = document.getElementById('busy');
+  if (b) { b.style.display = 'block'; b.textContent = 'Ошибка промиса: ' + (e.reason && e.reason.message); }
+});
+if (location.protocol === 'file:') {
+  document.getElementById('boot').innerHTML =
+    '<div style="text-align:center;line-height:1.7">Открыто как файл (file://) — так не заработает.<br><br>' +
+    'Запусти сервер:<br><code>cd D:\\opencode\\three.js\\fence-demo<br>node server.mjs</code><br><br>' +
+    'и открой <b>http://localhost:8083</b></div>';
+}
+</script>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

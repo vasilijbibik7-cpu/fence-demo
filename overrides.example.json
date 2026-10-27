@@ -1,0 +1,19 @@
+{
+  "bld-wall": {
+    "surface": "bld-bricks-red"
+  },
+  "bld-tower": {
+    "surface": "bld-facade-grid"
+  },
+  "bld-street": {
+    "asphalt": "bld-gravel"
+  },
+  "apt-loft": {
+    "wall": "int-wood-wall",
+    "floor": "int-wood-floor"
+  },
+  "apt-bathroom": {
+    "wall": "int-marble",
+    "floor": "int-marble"
+  }
+}
