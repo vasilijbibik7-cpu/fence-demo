@@ -44,6 +44,12 @@ import {
   NEON_MODULE_DEFAULTS, HVAC_MODULE_DEFAULTS, PIPE_MODULE_DEFAULTS,
   createNeonModule, createHvacModule, createPipeModule,
 } from './building/fixtures.js';
+import {
+  PIPE_CORNER_DEFAULTS, createPipeCorner,
+  WIRE_RUN_DEFAULTS, createWireRun,
+  POLY_WALL_DEFAULTS, createPolyWall,
+  PANEL_VENTS_DEFAULTS, createPanelVents,
+} from './building/cyber.js';
 import { TOWER_MODULE_DEFAULTS, createTowerModule } from './building/tower.js';
 import {
   SCIFI_TOWER_DEFAULTS, createScifiTower,
@@ -527,6 +533,60 @@ export const PARTS = [
       chk('fatPipe', 'Толстая труба'),
       chk('flanges', 'Фланцы'),
       chk('valves', 'Вентиль'),
+    ],
+  },
+  {
+    id: 'bld-pipe-corner', group: 'Инженерия', label: 'Угловая труба',
+    create: createPipeCorner, defaults: PIPE_CORNER_DEFAULTS, building: true,
+    controls: [
+      r('height', 'Высота стояка, м', 0.5, 6, 0.25),
+      r('diameter', 'Диаметр, м', 0.05, 0.3, 0.01),
+      r('offset', 'Отступ от стен, м', 0.08, 0.4, 0.01),
+      r('clamps', 'Пар хомутов', 1, 6, 1, 0),
+      r('jog', 'Отвод у верха, м', 0, 2.5, 0.05),
+      chk('insulated', 'В изоляции'),
+      chk('valve', 'Вентиль'),
+    ],
+  },
+  {
+    id: 'bld-wire-run', group: 'Инженерия', label: 'Провода по стене',
+    create: createWireRun, defaults: WIRE_RUN_DEFAULTS, building: true,
+    controls: [
+      sel('layout', 'Раскладка', [
+        ['straight', 'Прямой участок'],
+        ['corner', 'Угол (поворот на стену)'],
+      ]),
+      r('count', 'Проводов', 1, 8, 1, 0),
+      r('length', 'Длина, м', 0.5, 8, 0.25),
+      r('seg', 'Шаг креплений, м', 0.25, 2, 0.05),
+      r('sag', 'Провис, м', 0, 0.15, 0.005),
+      r('radius', 'Толщина, м', 0.005, 0.03, 0.001),
+      chk('insulators', 'Изоляторы'),
+      chk('conduit', 'Кабель-канал'),
+    ],
+  },
+  {
+    id: 'bld-poly-wall', group: 'Обшивка и панели', label: 'Полимерная стена',
+    create: createPolyWall, defaults: POLY_WALL_DEFAULTS, building: true,
+    controls: [
+      r('width', 'Ширина, м', 1, 6, 0.25),
+      r('height', 'Высота, м', 1, 6, 0.25),
+      r('cols', 'Панелей по ширине', 1, 6, 1, 0),
+      r('rows', 'Панелей по высоте', 1, 6, 1, 0),
+      r('frameSize', 'Рамка, м', 0.02, 0.12, 0.005),
+      r('neon', 'Светящихся вставок', 0, 8, 1, 0),
+    ],
+  },
+  {
+    id: 'bld-panel-vents', group: 'Обшивка и панели', label: 'Технологические панели',
+    create: createPanelVents, defaults: PANEL_VENTS_DEFAULTS, building: true,
+    controls: [
+      r('width', 'Ширина, м', 0.8, 4, 0.1),
+      r('height', 'Высота, м', 0.6, 3, 0.1),
+      r('rows', 'Рядов решёток', 1, 4, 1, 0),
+      r('slats', 'Жалюзи в решётке', 3, 14, 1, 0),
+      r('hatches', 'Лючков', 0, 5, 1, 0),
+      chk('neonStrip', 'Неоновая полоса'),
     ],
   },
   {
@@ -1088,6 +1148,10 @@ const SLOT_MAP = {
   'bld-neon': ['metal'],
   'bld-hvac': ['metal', 'surface'],
   'bld-pipes': ['metal'],
+  'bld-pipe-corner': ['metal'],
+  'bld-wire-run': ['metal'],
+  'bld-poly-wall': ['poly', 'metal'],
+  'bld-panel-vents': ['surface', 'metal'],
   'bld-catwalk': ['metal'],
   'bld-balcony': ['surface', 'metal'],
   'bld-corner': ['surface', 'metal'],
@@ -1172,6 +1236,10 @@ export const ORIGINS = {
   'bld-neon': 'левый конец трубки',
   'bld-hvac': 'левый нижний угол блока',
   'bld-pipes': 'низ первой трубы',
+  'bld-pipe-corner': 'земля в углу здания (стояк)',
+  'bld-wire-run': 'левый конец нижнего провода (на стене)',
+  'bld-poly-wall': 'левый нижний угол стены',
+  'bld-panel-vents': 'левый нижний угол блока панелей',
   'bld-catwalk': 'левый край настила',
   'bld-balcony': 'левый край плиты',
   'bld-corner': 'внешний угол на земле: крыло A в +X, крыло B в +Z',

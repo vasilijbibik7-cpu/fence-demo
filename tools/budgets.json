@@ -139,6 +139,22 @@
     "tris": 324,
     "meshes": 7
   },
+  "bld-pipe-corner": {
+    "tris": 736,
+    "meshes": 14
+  },
+  "bld-wire-run": {
+    "tris": 2816,
+    "meshes": 20
+  },
+  "bld-poly-wall": {
+    "tris": 2068,
+    "meshes": 47
+  },
+  "bld-panel-vents": {
+    "tris": 1072,
+    "meshes": 28
+  },
   "bld-catwalk": {
     "tris": 1168,
     "meshes": 25
