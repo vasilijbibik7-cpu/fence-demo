@@ -268,6 +268,7 @@ let current = null;
 // состояние панели параметров выбранного модуля (см. syncSelectedParams)
 let paramsEntry = null;
 let paramPre = null;
+let listSig = '';        // сигнатура для перерисовки списка модулей сцены
 
 async function rebuild() {
   // в конструкторе отдельный модуль скрыт — перекрашиваем только расставленные
@@ -395,6 +396,7 @@ function scheduleRestyle() {
 /** HUD конструктора: число модулей и статистика выбранного. */
 function updateBuildHud() {
   syncSelectedParams();
+  updateBuildList();
   const n = constructor.count;
   const sel = constructor.selected;
   let html = `Модулей: <b>${n}</b>`;
@@ -506,8 +508,48 @@ function buildSelectedParams() {
   note.textContent = 'Параметры применяются к выбранному модулю на месте: позиция и поворот сохраняются.';
   box.appendChild(note);
 }
+
+/* ----------------------------------------------------- модули сцены -- */
+
+/** Компактный список модулей сцены: группы по типам, клик — выбрать и навести. */
+function updateBuildList() {
+  const el = $('build-list');
+  if (!el) return;
+  const selIdx = constructor.selected ? constructor.entries.indexOf(constructor.selected) : -1;
+  const sig = `${constructor.count}:${selIdx}`;
+  if (sig === listSig) return;
+  listSig = sig;
+
+  const groups = new Map();
+  constructor.entries.forEach((e) => {
+    const key = e.label || e.part;
+    if (!groups.has(key)) groups.set(key, { label: key, count: 0, first: e });
+    const g = groups.get(key);
+    g.count++;
+    if (!g.first) g.first = e;
+  });
+
+  if (!groups.size) {
+    el.innerHTML = '<div class="empty">сцена пуста — выберите модуль в каталоге и кликните по земле</div>';
+    return;
+  }
+  const selKey = constructor.selected ? (constructor.selected.label || constructor.selected.part) : null;
+  el.innerHTML = '';
+  for (const g of groups.values()) {
+    const row = document.createElement('div');
+    row.className = 'brow' + (g.label === selKey ? ' on' : '');
+    row.innerHTML = `<span>${g.label}</span><span class="cnt">×${g.count}</span>`;
+    row.title = 'Клик — выбрать модуль и навести камеру (F)';
+    row.onclick = () => {
+      constructor.select(g.first);
+      constructor.focusSelected();
+    };
+    el.appendChild(row);
+  }
+}
 const BUILD_HINT = '<kbd>ЛКМ</kbd> поставить / тащить · <kbd>Q</kbd><kbd>E</kbd> поворот · '
   + '<kbd>Ctrl</kbd>+<kbd>D</kbd> дубль · <kbd>Ctrl</kbd>+<kbd>Z</kbd> отмена · '
+  + '<kbd>F</kbd> фокус · <kbd>Alt</kbd> без привязки · '
   + '<kbd>Delete</kbd> удалить · <kbd>Esc</kbd> отмена · <kbd>ПКМ</kbd> камера';
 
 /** Переключение «Библиотека ↔ Конструктор». */
@@ -666,23 +708,27 @@ function buildControls() {
   $('building-block').style.display = part.building ? '' : 'none';
 }
 
-function fillParts() {
-  const el = $('part');
-  el.innerHTML = partGroups().map((gr) =>
-    `<optgroup label="${gr}">` +
-    PARTS.filter((p) => p.group === gr).map((p) => `<option value="${p.id}">${p.label}</option>`).join('') +
-    '</optgroup>').join('');
-  el.value = state.part;
+function fillParts(filter = '') {
+  fillGroupedSelect($('part'), filter);
+  if ($('part').querySelector(`option[value="${state.part}"]`)) $('part').value = state.part;
 }
 
 /** Каталог конструктора — те же партии, сгруппированные по разделам. */
-function fillBuildCatalog() {
-  const el = $('build-part');
-  el.innerHTML = partGroups().map((gr) =>
-    `<optgroup label="${gr}">` +
-    PARTS.filter((p) => p.group === gr).map((p) => `<option value="${p.id}">${p.label}</option>`).join('') +
-    '</optgroup>').join('');
-  el.value = state.part;
+function fillBuildCatalog(filter = '') {
+  fillGroupedSelect($('build-part'), filter);
+  if ($('build-part').querySelector(`option[value="${state.part}"]`)) $('build-part').value = state.part;
+}
+
+/** Селект партий с optgroup по разделам и фильтром по названию/id. */
+function fillGroupedSelect(el, filter) {
+  const q = filter.trim().toLowerCase();
+  el.innerHTML = partGroups().map((gr) => {
+    const opts = PARTS.filter((p) => p.group === gr)
+      .filter((p) => !q || `${p.label} ${p.id}`.toLowerCase().includes(q))
+      .map((p) => `<option value="${p.id}">${p.label}</option>`)
+      .join('');
+    return opts ? `<optgroup label="${gr}">${opts}</optgroup>` : '';
+  }).join('');
 }
 
 function fillSelect(id, keys, labels) {
@@ -935,6 +981,32 @@ registerExportButtons({
   state, $, constructor, materialsFor, buildModule, buildExportGroup,
   disposeGroup, partOptions, getCurrent: () => current,
 });
+
+/* ---------------------------------------------------------- СКРИНШОТ -- */
+
+/** Скриншот окна в двойном разрешении (панели — DOM, в кадр не попадают). */
+$('btn-shot').onclick = async () => {
+  const cap = 4096 / Math.max(innerWidth, innerHeight);
+  const scale = Math.min(2, cap);
+  const pr = renderer.getPixelRatio();
+  const cpr = composer ? composer.getPixelRatio ? composer.getPixelRatio() : pr : pr;
+  renderer.setPixelRatio(scale);
+  renderer.setSize(innerWidth, innerHeight, false);
+  if (composer) { composer.setPixelRatio(scale); composer.setSize(innerWidth, innerHeight); }
+  camera.updateProjectionMatrix();
+  // один кадр в повышенном разрешении и захват буфера в том же тике
+  if (useBloom() && composer) composer.render();
+  else renderer.render(scene, camera);
+  const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+  renderer.setPixelRatio(pr);
+  if (composer) { composer.setPixelRatio(cpr); composer.setSize(innerWidth, innerHeight); }
+  if (blob) download(blob, 'metalparts-screenshot.png');
+};
+
+/* ------------------------------------------------- фильтры каталогов -- */
+
+$('part-filter').addEventListener('input', (e) => fillParts(e.target.value));
+$('build-part-filter').addEventListener('input', (e) => fillBuildCatalog(e.target.value));
 
 setupComposer();
 

@@ -49,6 +49,15 @@
   #build-stats { color:#8fd0ff; }
   #build-stats b { color:#ffd08a; }
   #build-stats .dim { color:#6f8090; }
+  #build-list { max-height:170px; overflow:auto; border:1px solid #2a333c; border-radius:8px; }
+  #build-list .brow { display:flex; justify-content:space-between; gap:8px; padding:5px 9px;
+    cursor:pointer; color:#b7c4ce; font-size:12px; }
+  #build-list .brow:hover { background:#22303b; }
+  #build-list .brow.on { color:#06212f; font-weight:600;
+    background:linear-gradient(180deg,#8fd0ff,#4b9ede); }
+  #build-list .brow .cnt { color:#ffd08a; font-variant-numeric:tabular-nums; }
+  #build-list .brow.on .cnt { color:#06212f; }
+  #build-list .empty { padding:8px 9px; color:#6f8090; font-size:11px; }
 
   #hud { position:fixed; top:14px; right:14px; z-index:10; text-align:right; color:#cfe0ec;
     font-size:12px; line-height:1.7; background:rgba(18,23,29,.8); border:1px solid #333f49;
@@ -86,6 +95,8 @@
 
   <div id="view-block">
   <h2>Объект</h2>
+  <input type="text" id="part-filter" placeholder="поиск модуля…" autocomplete="off"
+    style="width:100%; box-sizing:border-box; margin-bottom:6px">
   <select id="part"></select>
   <div class="btns" style="margin-top:8px">
     <button id="btn-fit">⤢ В фокус</button>
@@ -105,6 +116,8 @@
 
   <div id="build-block" hidden>
     <h2>Каталог модулей</h2>
+    <input type="text" id="build-part-filter" placeholder="поиск модуля…" autocomplete="off"
+      style="width:100%; box-sizing:border-box; margin-bottom:6px">
     <select id="build-part"></select>
     <div class="btns" style="margin-top:8px">
       <button id="build-add" class="primary">＋ Взять модуль</button>
@@ -128,6 +141,9 @@
 
     <h2>Параметры модуля</h2>
     <div id="build-params"></div>
+
+    <h2>Модули сцены</h2>
+    <div id="build-list"></div>
 
     <h2>Сцена</h2>
     <div class="btns">
@@ -186,6 +202,7 @@
     <button id="btn-obj">⬇ OBJ + текстуры</button>
     <button id="btn-glb">⬇ GLB (с альфой)</button>
     <button id="btn-config">⧉ Конфиг модуля</button>
+    <button id="btn-shot">📷 Скриншот PNG</button>
   </div>
   <p class="note" id="mode-note" hidden>
     В конструкторе экспортируется <b>вся сцена</b>: каждый модуль ляжет отдельным

@@ -269,7 +269,7 @@ export class Constructor {
     const p = this.groundPoint(this.lastPointer);
     if (!p) return;
     const s = this.snap(this.ghost, this.ghostLocalBox, p.x, p.z, this.level, this.ghost.rotation.y, {
-      snapY: true, partId: this.brushId, partOpts: this.brushOpts,
+      snapY: true, partId: this.brushId, partOpts: this.brushOpts, free: this.lastPointer.altKey,
     });
     this.marker.position.set(s.x, s.y + 0.012, s.z);
     this.marker.visible = true;
@@ -282,7 +282,13 @@ export class Constructor {
    * Края: двигаемый AABB стыкуется с AABB соседей по X и Z.
    * Высота: к верхней плоскости соседа, если рядом.
    */
-  snap(obj, localBox, rawX, rawZ, rawY, ry, { exclude = null, snapY = false, partId = null, partOpts = null } = {}) {
+  snap(obj, localBox, rawX, rawZ, rawY, ry, { exclude = null, snapY = false, partId = null, partOpts = null, free = false } = {}) {
+    // Alt — свободное размещение без сетки и стыков
+    if (free) {
+      const y = Math.max(0, rawY);
+      obj.position.set(rawX, y, rawZ);
+      return { x: rawX, y, z: rawZ };
+    }
     const box = this.boxAt(localBox, rawX, rawY, rawZ, ry);
     const offMinX = box.min.x - rawX;
     const offMaxX = box.max.x - rawX;
@@ -433,7 +439,7 @@ export class Constructor {
 
   onPointerDown(e) {
     if (!this.enabled || e.button !== 0) return;
-    this.lastPointer = { clientX: e.clientX, clientY: e.clientY };
+    this.lastPointer = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey };
 
     if (this.brushId) {
       this.updateGhost();
@@ -459,7 +465,7 @@ export class Constructor {
 
   onPointerMove(e) {
     if (!this.enabled) return;
-    this.lastPointer = { clientX: e.clientX, clientY: e.clientY };
+    this.lastPointer = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey };
 
     if (this.pending && !this.drag) {
       if (Math.hypot(e.clientX - this.pending.sx, e.clientY - this.pending.sy) > DRAG_PX) {
@@ -474,7 +480,7 @@ export class Constructor {
       const { entry } = this.drag;
       const s = this.snap(entry.group, entry.localBox,
         p.x + this.drag.offX, p.z + this.drag.offZ, entry.y, entry.ry,
-        { exclude: entry, snapY: false, partId: entry.part, partOpts: entry.opts });
+        { exclude: entry, snapY: false, partId: entry.part, partOpts: entry.opts, free: e.altKey });
       entry.x = s.x; entry.z = s.z;
       entry.y = s.y;
       entry.group.position.y = entry.y;
@@ -519,7 +525,21 @@ export class Constructor {
     }
     if (e.key === 'q' || e.key === 'Q' || e.key === 'й' || e.key === 'Й') { this.rotate(-1); return; }
     if (e.key === 'e' || e.key === 'E' || e.key === 'у' || e.key === 'У') { this.rotate(1); return; }
+    if (e.code === 'KeyF') { this.focusSelected(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { this.deleteSelected(); e.preventDefault(); }
+  }
+
+  /** Наводит камеру на выбранный модуль (без выделения — вся сцена, как fit). */
+  focusSelected() {
+    if (!this.selected) return this.fit();
+    const sphere = this.selected.box.getBoundingSphere(new THREE.Sphere());
+    const fov = THREE.MathUtils.degToRad(this.camera.fov);
+    const dist = Math.max(sphere.radius / Math.sin(fov / 2) * 1.5, 2.2);
+    this.controls.target.copy(sphere.center);
+    const dir = new THREE.Vector3(0.62, 0.48, 0.78).normalize();
+    this.camera.position.copy(sphere.center).addScaledVector(dir, dist);
+    this.camera.lookAt(sphere.center);
+    this.controls.update();
   }
 
   /* ------------------------------------------------------- действия -- */
