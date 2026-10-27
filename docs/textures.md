@@ -52,6 +52,31 @@ node tools/build-unity-package.mjs --overrides overrides.example.json
 Демо склеивает `Color` + `Opacity` в одну RGBA-текстуру и режет альфой (`alphaTest 0.5`),
 поэтому сетка выглядит настоящей и отбрасывает тени с дырками.
 
+## Как добавить новый текстурный пак (без правки кода)
+
+1. Положи обработанный пак в `assets/textures/<имя>/` — карты в конвенции
+   `<Prefix>_Color.jpg` (+ `_NormalGL`, `_Roughness`, `_Metalness`,
+   `_AmbientOcclusion`, `_Displacement`, `_Opacity`); обработать исходники
+   можно скриптом `tools/import-textures.ps1`.
+2. Рядом с картами можно положить `kind.json` — куда набор попадёт в панели:
+   ```json
+   { "label": "Мой бетон", "kind": "surface", "tile": 2.5 }
+   ```
+   `kind` — слот: `grate` (решётка), `frame` (каркас), `surface` (фасад),
+   `metal` (металл конструкций), `poly`, `plastic`, `asphalt`
+   (стены/пол комнат выводятся через `surface`). Без `kind.json` категория
+   угадывается по имени папки и наличию `Opacity`, тайл — по умолчанию категории.
+3. Прогони сканер и перезапусти демо:
+
+```
+npm run textures:scan
+npm start
+```
+
+Сканер пишет `assets/textures/texture-manifest.json`, демо подхватывает его при
+загрузке — новый набор появится в «Общих текстурах», в «Текстурах модуля»
+и в Unity-каталоге. Папки без `_Color.jpg` пропускаются.
+
 Перекачать текстуры заново:
 
 ```

@@ -10,7 +10,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 import { PARTS, partById, partGroups, buildPart, initialPartState, SLOTS, hooksFor } from './parts/registry.js';
 import {
-  loadTextureSet, buildFrameMaterial, buildPanelMaterial, buildPanelSolidMaterial,
+  loadTextureSet, loadDiscoveredSets, buildFrameMaterial, buildPanelMaterial, buildPanelSolidMaterial,
   buildWoodMaterial, buildSurfaceMaterial, buildBuildingMetalMaterial,
   buildGlassMaterial, buildNeonMaterial, buildPolyMaterial, buildPlasticMaterial,
   buildAsphaltMaterial, NEON_COLORS, TEXTURE_SETS,
@@ -738,51 +738,44 @@ function fillSelect(id, keys, labels) {
 
 fillParts();
 fillBuildCatalog();
-fillSelect('grate-set',
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].alpha),
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].alpha).map((k) => TEXTURE_SETS[k].label));
-fillSelect('frame-set',
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'frame'),
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'frame').map((k) => TEXTURE_SETS[k].label));
-fillSelect('surface-set',
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'surface'),
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'surface').map((k) => TEXTURE_SETS[k].label));
-fillSelect('metal-set',
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'metal'),
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'metal').map((k) => TEXTURE_SETS[k].label));
-fillSelect('poly-set',
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'poly'),
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'poly').map((k) => TEXTURE_SETS[k].label));
-fillSelect('plastic-set',
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'plastic'),
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'plastic').map((k) => TEXTURE_SETS[k].label));
-fillSelect('asphalt-set',
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'asphalt'),
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'asphalt').map((k) => TEXTURE_SETS[k].label));
-fillSelect('wall-set',
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'wall'),
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'wall').map((k) => TEXTURE_SETS[k].label));
-fillSelect('floor-set',
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'floor'),
-  Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === 'floor').map((k) => TEXTURE_SETS[k].label));
-fillSelect('neon-color',
-  Object.keys(NEON_COLORS),
-  Object.keys(NEON_COLORS).map((k) => ({
-    cyan: 'Циан', magenta: 'Маджента', lime: 'Лайм',
-    amber: 'Янтарь', red: 'Красный', white: 'Белый',
-  })[k]));
 
-$('grate-set').value = state.common.grateSet;
-$('frame-set').value = state.common.frameSet;
+// Селекты текстур заполняются после подхвата манифеста (новые паки
+// из assets/textures/ попадают в списки без правки кода).
+const setsOfKind = (kind) => Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === kind);
+const setsAlpha = () => Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].alpha);
+
+(async () => {
+  await loadDiscoveredSets();
+
+  fillSelect('grate-set', setsAlpha(), setsAlpha().map((k) => TEXTURE_SETS[k].label));
+  for (const [id, kind] of [
+    ['frame-set', 'frame'], ['surface-set', 'surface'], ['metal-set', 'metal'],
+    ['poly-set', 'poly'], ['plastic-set', 'plastic'], ['asphalt-set', 'asphalt'],
+    ['wall-set', 'wall'], ['floor-set', 'floor'],
+  ]) {
+    const keys = setsOfKind(kind);
+    fillSelect(id, keys, keys.map((k) => TEXTURE_SETS[k].label));
+  }
+  fillSelect('neon-color',
+    Object.keys(NEON_COLORS),
+    Object.keys(NEON_COLORS).map((k) => ({
+      cyan: 'Циан', magenta: 'Маджента', lime: 'Лайм',
+      amber: 'Янтарь', red: 'Красный', white: 'Белый',
+    })[k]));
+
+  $('grate-set').value = state.common.grateSet;
+  $('frame-set').value = state.common.frameSet;
+  $('surface-set').value = state.common.surfaceSet;
+  $('metal-set').value = state.common.metalSet;
+  $('poly-set').value = state.common.polySet;
+  $('plastic-set').value = state.common.plasticSet;
+  $('asphalt-set').value = state.common.asphaltSet;
+  $('wall-set').value = state.common.wallSet;
+  $('floor-set').value = state.common.floorSet;
+  $('neon-color').value = state.common.neonColor;
+})();
+
 $('panel-mode').value = state.common.panelMode;
-$('surface-set').value = state.common.surfaceSet;
-$('metal-set').value = state.common.metalSet;
-$('poly-set').value = state.common.polySet;
-$('plastic-set').value = state.common.plasticSet;
-$('asphalt-set').value = state.common.asphaltSet;
-$('wall-set').value = state.common.wallSet;
-$('floor-set').value = state.common.floorSet;
-$('neon-color').value = state.common.neonColor;
 
 $('part').addEventListener('change', () => {
   state.part = $('part').value;

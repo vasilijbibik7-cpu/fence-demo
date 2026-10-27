@@ -233,6 +233,38 @@ const BASE = 'assets/textures';
 const loader = new THREE.TextureLoader();
 const cache = new Map();
 
+/**
+ * Дописывает в TEXTURE_SETS наборы из assets/texture-manifest.json —
+ * манифест собирает tools/scan-textures.mjs по папкам с картами.
+ * Новые паки попадают во все выпадающие списки без правки кода.
+ */
+export async function loadDiscoveredSets() {
+  let data;
+  try {
+    const res = await fetch(`${BASE}/texture-manifest.json`);
+    if (!res.ok) return;
+    data = await res.json();
+  } catch {
+    return; // нет манифеста — работаем на встроенных наборах
+  }
+  let added = 0;
+  for (const s of data.sets || []) {
+    if (TEXTURE_SETS[s.key]) continue;
+    TEXTURE_SETS[s.key] = {
+      label: s.label || s.key,
+      asset: s.file.replace(/_.*$/, ''),
+      dir: s.dir,
+      file: s.file,
+      alpha: !!s.alpha,
+      kind: s.kind || 'surface',
+      tile: s.tile || 2,
+      custom: true,
+    };
+    added++;
+  }
+  if (added) console.log(`наборов текстур из манифеста: +${added}`);
+}
+
 function loadTexture(url, srgb) {
   return new Promise((resolve, reject) => {
     loader.load(url, (t) => {

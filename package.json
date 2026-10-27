@@ -18,7 +18,8 @@
     "check:textures": "node tools/audit-textures.mjs",
     "setup": "node tools/setup-node-links.mjs",
     "fetch:textures": "node tools/fetch-textures.mjs",
-    "fetch:addons": "node tools/fetch-addons.mjs"
+    "fetch:addons": "node tools/fetch-addons.mjs",
+    "textures:scan": "node tools/scan-textures.mjs"
   },
   "engines": {
     "node": ">=18"

@@ -19,7 +19,9 @@ node server.mjs 9000     # другой порт
 
 Частые команды (`package.json`): `npm test` — смоук-тест партий, `npm run lint` —
 ESLint, `npm run build:unity` — сборка Unity-пакета, `npm run check:package` —
-проверка готового ZIP.
+проверка готового ZIP, `npm run textures:scan` — обновить манифест текстурных
+паков (новые наборы в `assets/textures/` попадают во все списки без правки кода,
+подробнее в [docs/textures.md](docs/textures.md)).
 
 Всё локальное: three.js лежит в `vendor/`, текстуры в `assets/textures/`, интернет не нужен.
 
