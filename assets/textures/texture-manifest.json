@@ -1,6 +1,6 @@
 {
-  "generated": "2026-10-27T20:30:42.226Z",
-  "count": 35,
+  "generated": "2026-10-30T16:25:21.781Z",
+  "count": 41,
   "sets": [
     {
       "key": "bld-asphalt",
@@ -50,6 +50,21 @@
         "Roughness",
         "AmbientOcclusion",
         "Displacement"
+      ]
+    },
+    {
+      "key": "lab-asphalt-cracked",
+      "dir": "lab-asphalt-cracked",
+      "file": "LabAsphalt_1K",
+      "label": "Асфальт потрескавшийся",
+      "kind": "asphalt",
+      "tile": 4,
+      "alpha": false,
+      "maps": [
+        "Color",
+        "NormalGL",
+        "Roughness",
+        "AmbientOcclusion"
       ]
     },
     {
@@ -150,6 +165,22 @@
         "Roughness",
         "Metalness",
         "Displacement",
+        "Opacity"
+      ]
+    },
+    {
+      "key": "lab-perfo-grate",
+      "dir": "lab-perfo-grate",
+      "file": "LabPerfo_1K",
+      "label": "Перфорированный лист",
+      "kind": "grate",
+      "tile": 0.8,
+      "alpha": true,
+      "maps": [
+        "Color",
+        "NormalGL",
+        "Roughness",
+        "Metalness",
         "Opacity"
       ]
     },
@@ -321,6 +352,20 @@
         "NormalDX",
         "Roughness",
         "Displacement"
+      ]
+    },
+    {
+      "key": "lab-plastic-hazard",
+      "dir": "lab-plastic-hazard",
+      "file": "LabPlastic_1K",
+      "label": "Пластик жёлтый (потёртый)",
+      "kind": "plastic",
+      "tile": 1,
+      "alpha": false,
+      "maps": [
+        "Color",
+        "NormalGL",
+        "Roughness"
       ]
     },
     {
@@ -537,6 +582,52 @@
         "Color",
         "NormalGL",
         "Roughness"
+      ]
+    },
+    {
+      "key": "lab-concrete-stained",
+      "dir": "lab-concrete-stained",
+      "file": "LabConcrete_1K",
+      "label": "Бетон с пятнами",
+      "kind": "surface",
+      "tile": 2.5,
+      "alpha": false,
+      "maps": [
+        "Color",
+        "NormalGL",
+        "Roughness",
+        "AmbientOcclusion"
+      ]
+    },
+    {
+      "key": "lab-hazard-stripes",
+      "dir": "lab-hazard-stripes",
+      "file": "LabHazard_1K",
+      "label": "Предупреждающие полосы",
+      "kind": "surface",
+      "tile": 1.5,
+      "alpha": false,
+      "maps": [
+        "Color",
+        "NormalGL",
+        "Roughness",
+        "Metalness",
+        "AmbientOcclusion"
+      ]
+    },
+    {
+      "key": "lab-painted-teal",
+      "dir": "lab-painted-teal",
+      "file": "LabTeal_1K",
+      "label": "Крашеный металл (бирюза)",
+      "kind": "surface",
+      "tile": 1.2,
+      "alpha": false,
+      "maps": [
+        "Color",
+        "NormalGL",
+        "Roughness",
+        "Metalness"
       ]
     },
     {
