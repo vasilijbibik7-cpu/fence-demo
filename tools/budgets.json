@@ -115,6 +115,10 @@
     "tris": 792,
     "meshes": 18
   },
+  "bld-shutter": {
+    "tris": 1188,
+    "meshes": 27
+  },
   "bld-floor": {
     "tris": 352,
     "meshes": 8
@@ -180,8 +184,8 @@
     "meshes": 62
   },
   "bld-scifi-tower": {
-    "tris": 90204,
-    "meshes": 72
+    "tris": 98344,
+    "meshes": 73
   },
   "bld-hover-parking": {
     "tris": 10984,
@@ -200,8 +204,8 @@
     "meshes": 16
   },
   "bld-vending": {
-    "tris": 1454,
-    "meshes": 34
+    "tris": 2862,
+    "meshes": 66
   },
   "bld-bin": {
     "tris": 316,
@@ -219,9 +223,29 @@
     "tris": 492,
     "meshes": 13
   },
+  "bld-tree": {
+    "tris": 720,
+    "meshes": 12
+  },
+  "bld-billboard": {
+    "tris": 940,
+    "meshes": 21
+  },
+  "bld-bus-stop": {
+    "tris": 944,
+    "meshes": 21
+  },
+  "bld-kiosk": {
+    "tris": 1066,
+    "meshes": 25
+  },
+  "bld-boom-barrier": {
+    "tris": 748,
+    "meshes": 17
+  },
   "bld-district": {
-    "tris": 73982,
-    "meshes": 14
+    "tris": 75478,
+    "meshes": 15
   },
   "bld-skyscraper": {
     "tris": 131584,
@@ -236,8 +260,8 @@
     "meshes": 17
   },
   "bld-pipe-rack": {
-    "tris": 1736,
-    "meshes": 35
+    "tris": 2408,
+    "meshes": 49
   },
   "bld-ac-array": {
     "tris": 2852,
@@ -246,6 +270,10 @@
   "bld-chiller": {
     "tris": 2582,
     "meshes": 41
+  },
+  "bld-vent-shaft": {
+    "tris": 1948,
+    "meshes": 44
   },
   "apt-studio": {
     "tris": 3024,

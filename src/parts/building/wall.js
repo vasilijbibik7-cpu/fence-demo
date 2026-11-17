@@ -137,6 +137,7 @@ export function createWallModule(options = {}, materials) {
 export const WINDOW_MODULE_DEFAULTS = {
   width: 1.6,        // ширина вставки, м (не больше проёма стены)
   height: 1.5,       // высота вставки, м
+  shape: 'rect',     // rect | round — круглое | arched — арочное | ribbon — ленточное
   frameSize: 0.07,
   face: 0.135,       // вылет фланца наличника до лицевой плоскости стены, м
   mullion: true,     // средник
@@ -152,11 +153,79 @@ export function createWindowModule(options = {}, materials) {
   const group = new THREE.Group();
   group.name = 'BuildingWindow';
 
-  const win = windowUnit(o.width, o.height, materials, {
-    frameSize: o.frameSize, lit: o.lit, mullion: o.mullion, sill: o.sill, tile: 1.5,
-    name: 'WindowUnit',
-  });
-  group.add(win);
+  const metal = materials.metal || materials.frame;
+  const glass = materials.glass;
+  const W = o.width, H = o.height, fs = o.frameSize;
+  const shape = o.shape || 'rect';
+
+  if (shape === 'round') {
+    // круглое: стеклянный диск, кольцо-рама, крестовина, неон по кольцу
+    const R = Math.min(W, H) / 2 - fs * 0.5;
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(Math.max(0.1, R), 28), glass);
+    disc.name = 'Glass';
+    group.add(disc);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(Math.max(0.12, R), fs * 0.55, 10, 32), metal);
+    ring.name = 'Frame_Ring';
+    ring.castShadow = true;
+    group.add(ring);
+    const cross = slab(R * 1.9, fs * 0.45, fs * 0.5, metal, 1);
+    add(group, cross, 'Mullion_H', 0, 0, 0.01);
+    add(group, slab(fs * 0.45, R * 1.9, fs * 0.5, metal, 1), 'Mullion_V', 0, 0, 0.01);
+    if (o.neonFrame && materials.neon) {
+      const nr = new THREE.Mesh(new THREE.TorusGeometry(R + fs * 0.7, fs * 0.22, 8, 32), materials.neon);
+      nr.name = 'NeonRing';
+      nr.castShadow = false;
+      group.add(nr);
+    }
+  } else if (shape === 'arched') {
+    // арочное: прямоугольная часть + полукруглый верх
+    const r = W / 2;
+    const hh = Math.max(0.15, H - r);
+    const y0 = -H / 2;
+    // стекло — единый контур
+    const sh = new THREE.Shape();
+    sh.moveTo(-r + fs * 0.5, y0 + fs * 0.5);
+    sh.lineTo(r - fs * 0.5, y0 + fs * 0.5);
+    sh.lineTo(r - fs * 0.5, y0 + hh);
+    sh.absarc(0, y0 + hh, r - fs * 0.5, 0, Math.PI, false);
+    sh.lineTo(-r + fs * 0.5, y0 + fs * 0.5);
+    const gg = new THREE.ShapeGeometry(sh, 24);
+    const uv = gg.attributes.uv, pos = gg.attributes.position;
+    for (let k = 0; k < pos.count; k++) uv.setXY(k, pos.getX(k) / 1.5, pos.getY(k) / 1.5);
+    uv.needsUpdate = true;
+    const pane = new THREE.Mesh(gg, glass);
+    pane.name = 'Glass';
+    group.add(pane);
+    // рама: боковины, низ и полукольцо
+    for (const sx of [-1, 1]) {
+      add(group, slab(fs, hh, fs * 0.8, metal, 1), `Frame_${sx > 0 ? 'R' : 'L'}`,
+        sx * (r - fs / 2), y0 + hh / 2, 0);
+    }
+    add(group, slab(W, fs, fs * 0.8, metal, 1), 'Frame_Bottom', 0, y0 + fs / 2, 0);
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(Math.max(0.1, r - fs / 2), fs / 2, 8, 28, Math.PI), metal);
+    arch.name = 'Frame_Arch';
+    arch.position.set(0, y0 + hh, 0);
+    arch.castShadow = true;
+    group.add(arch);
+    if (o.mullion) {
+      add(group, slab(fs * 0.5, hh + r * 0.6, fs * 0.5, metal, 1), 'Mullion', 0, y0 + (hh + r * 0.6) / 2, 0.01);
+    }
+    if (o.neonFrame && materials.neon) {
+      const nArch = new THREE.Mesh(new THREE.TorusGeometry(r - fs * 0.4, fs * 0.18, 8, 28, Math.PI), materials.neon);
+      nArch.name = 'NeonArch';
+      nArch.position.set(0, y0 + hh, 0.03);
+      nArch.castShadow = false;
+      group.add(nArch);
+    }
+  } else {
+    const win = windowUnit(W, H, materials, {
+      frameSize: fs, lit: o.lit,
+      mullion: shape === 'ribbon' ? false : o.mullion,
+      sill: shape === 'ribbon' ? false : o.sill,
+      tile: 1.5, name: 'WindowUnit',
+    });
+    group.add(win);
+  }
 
   // фланец-наличник по обеим лицевым плоскостям стены (закрывает шов)
   if (o.casing) {
@@ -188,6 +257,7 @@ export function createWindowModule(options = {}, materials) {
 export const DOOR_MODULE_DEFAULTS = {
   width: 1.0,
   height: 2.2,
+  kind: 'single',    // single | double — двустворчатая | sliding — сдвижная
   frameSize: 0.09,
   face: 0.135,       // вылет фланца наличника до лицевой плоскости стены, м
   threshold: 0.06,
@@ -213,13 +283,48 @@ export function createDoorModule(options = {}, materials) {
   add(group, slab(s, o.height + s, 0.22, metal, 1), 'Frame_Right', o.width / 2 + s / 2, (o.height + s) / 2, 0);
   add(group, slab(o.width + s * 2, s, 0.22, metal, 1), 'Frame_Top', 0, o.height + s / 2, 0);
 
-  // полотно (панель с рёбрами)
-  add(group, slab(o.width, o.height, 0.08, surf, 2), 'Leaf', 0, o.height / 2, -0.04);
-  for (let i = 0; i < 3; i++) {
-    add(group, slab(o.width * 0.9, 0.03, 0.02, metal, 1), 'LeafRib_' + i, 0, o.height * (0.3 + i * 0.2), -0.085);
-  }
-  if (o.handle) {
-    add(group, slab(0.05, 0.3, 0.05, metal, 1), 'Handle', o.width / 2 - 0.14, o.height * 0.5, -0.1);
+  // ---------- полотно ----------
+  if (o.kind === 'double') {
+    // двустворчатая: две равные створки, ручки у центра
+    const lw = (o.width - 0.02) / 2;
+    for (const sx of [-1, 1]) {
+      const tag = sx > 0 ? 'R' : 'L';
+      const cx = sx * (lw / 2 + 0.01);
+      add(group, slab(lw, o.height, 0.08, surf, 2), `Leaf_${tag}`, cx, o.height / 2, -0.04);
+      for (let i = 0; i < 3; i++) {
+        add(group, slab(lw * 0.86, 0.03, 0.02, metal, 1), `LeafRib_${tag}_${i}`,
+          cx, o.height * (0.3 + i * 0.2), -0.085);
+      }
+      if (o.handle) {
+        add(group, slab(0.05, 0.3, 0.05, metal, 1), `Handle_${tag}`, sx * 0.1, o.height * 0.5, -0.1);
+      }
+    }
+  } else if (o.kind === 'sliding') {
+    // сдвижная: полотно уезжает вправо по рельсу, проём приоткрыт
+    const lw = o.width * 1.02;
+    const cx = o.width * 0.5;
+    add(group, slab(lw, o.height, 0.07, surf, 2), 'Leaf', cx, o.height / 2, -0.05);
+    for (let i = 0; i < 3; i++) {
+      add(group, slab(lw * 0.9, 0.03, 0.02, metal, 1), 'LeafRib_' + i,
+        cx, o.height * (0.3 + i * 0.2), -0.09);
+    }
+    if (o.handle) {
+      add(group, slab(0.04, 0.42, 0.05, metal, 1), 'Handle', cx + lw / 2 - 0.14, o.height * 0.5, -0.1);
+    }
+    // направляющая сверху + каретки
+    add(group, slab(o.width * 2.2, 0.09, 0.14, metal, 1), 'Track', o.width * 0.5, o.height + 0.1, -0.02);
+    for (const x of [o.width * 0.25, o.width * 0.8]) {
+      add(group, slab(0.12, 0.06, 0.12, metal, 1), 'TrackCar_' + x.toFixed(2), x, o.height + 0.16, -0.05);
+    }
+  } else {
+    // однстворчатая (по умолчанию): панель с рёбрами
+    add(group, slab(o.width, o.height, 0.08, surf, 2), 'Leaf', 0, o.height / 2, -0.04);
+    for (let i = 0; i < 3; i++) {
+      add(group, slab(o.width * 0.9, 0.03, 0.02, metal, 1), 'LeafRib_' + i, 0, o.height * (0.3 + i * 0.2), -0.085);
+    }
+    if (o.handle) {
+      add(group, slab(0.05, 0.3, 0.05, metal, 1), 'Handle', o.width / 2 - 0.14, o.height * 0.5, -0.1);
+    }
   }
   if (o.threshold) {
     add(group, slab(o.width + s * 2, o.threshold, 0.3, metal, 1), 'Threshold', 0, o.threshold / 2, 0);
@@ -247,6 +352,82 @@ export function createDoorModule(options = {}, materials) {
   }
 
   group.userData = { part: 'bld-door', options: o, stats: partStats(group) };
+  return group;
+}
+
+export const SHUTTER_MODULE_DEFAULTS = {
+  width: 2.4,        // ширина полотна, м
+  height: 2.4,       // высота, м
+  kind: 'roller',    // roller — рулонные (вал сверху) | sectional — секционные
+  slatHeight: 0.16,  // высота ламели, м
+  face: 0.135,       // вылет наличника до лицевой плоскости стены, м
+  windows: false,    // окно-вставка из прозрачных ламелей
+  handle: true,      // ручка на нижней планке
+  neon: false,       // неоновая полоса над воротами
+};
+
+/** Рольставни / секционные ворота (вставляются в проём стены как дверь). */
+export function createShutterModule(options = {}, materials) {
+  const o = { ...SHUTTER_MODULE_DEFAULTS, ...options };
+  const group = new THREE.Group();
+  group.name = 'BuildingShutter';
+
+  const metal = materials.metal || materials.frame;
+  const surf = materials.surface || materials.frame;
+  const glass = materials.glass || surf;
+  const W = Math.max(0.6, o.width);
+  const H = Math.max(0.8, o.height);
+
+  // направляющие-швеллеры по бокам
+  for (const sx of [-1, 1]) {
+    add(group, slab(0.09, H + 0.06, 0.2, metal, 1),
+      `Guide_${sx > 0 ? 'R' : 'L'}`, sx * (W / 2 + 0.045), (H + 0.06) / 2, 0);
+  }
+
+  // короб с валом (только у рулонных)
+  if (o.kind === 'roller') {
+    add(group, slab(W + 0.24, 0.22, 0.24, metal, 1), 'RollBox', 0, H + 0.13, 0);
+    add(group, slab(W + 0.12, 0.04, 0.04, metal, 1), 'RollBoxLip', 0, H + 0.02, 0.12);
+  }
+
+  // полотно из ламелей: чётные — металл, нечётные — панель (видно «волну»)
+  const n = Math.max(3, Math.round(H / Math.max(0.08, o.slatHeight)));
+  const sh = H / n;
+  const winRow = o.windows ? Math.floor(n * 0.55) : -1;
+  for (let i = 0; i < n; i++) {
+    const isWin = i === winRow;
+    const mat = isWin ? glass : (i % 2 ? surf : metal);
+    const z = isWin ? 0.005 : (i % 2 ? 0.012 : -0.008);
+    add(group, slab(W, sh - 0.004, isWin ? 0.04 : 0.07, mat, 1), `Slat_${i}`,
+      0, sh * (i + 0.5), z);
+  }
+
+  // нижняя планка с ручкой
+  add(group, slab(W + 0.04, 0.1, 0.12, metal, 1), 'BottomBar', 0, 0.05, 0);
+  if (o.handle) {
+    add(group, slab(0.28, 0.05, 0.06, metal, 1), 'Handle', 0, 0.1, 0.09);
+  }
+
+  // наличник по периметру с двух сторон (закрывает шов в проёме)
+  if (o.face) {
+    const cw = 0.07;
+    for (const zs of [-1, 1]) {
+      const z = zs * o.face;
+      const tag = zs > 0 ? 'F' : 'B';
+      add(group, slab(W + cw * 2, cw, 0.04, metal, 1), `Casing_Top_${tag}`, 0, H + cw / 2, z);
+      for (const sx of [-1, 1]) {
+        add(group, slab(cw, H, 0.04, metal, 1), `Casing_${sx > 0 ? 'Right' : 'Left'}_${tag}`,
+          sx * (W / 2 + cw / 2), H / 2, z);
+      }
+    }
+  }
+
+  // неоновая полоса
+  if (o.neon && materials.neon) {
+    add(group, slab(W * 0.9, 0.035, 0.035, materials.neon, 1), 'NeonStrip', 0, 0.14, 0.1);
+  }
+
+  group.userData = { part: 'bld-shutter', options: o, stats: partStats(group) };
   return group;
 }
 

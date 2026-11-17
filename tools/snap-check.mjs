@@ -23,7 +23,7 @@ const ctor = new Constructor({
   hooks: (id, opts) => hooksFor(id, opts),
 });
 const probe = () => {
-  const p = { pos: null, position: { set: (x, y, z) => { p.pos = [x, y, z]; } } };
+  const p = { pos: null, position: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; p.pos = [x, y, z]; } } };
   return p;
 };
 

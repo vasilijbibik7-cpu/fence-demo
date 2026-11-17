@@ -378,31 +378,33 @@ export class Constructor {
     const mine = this.hooks(id, opts);
     if (!mine || !mine.plugs.length) return false;
 
-    const plug = mine.plugs[0];
     const m = new THREE.Matrix4().makeRotationY(ry);
     m.setPosition(x, y, z);
-    const plugWorld = new THREE.Vector3(plug.x, plug.y, plug.z).applyMatrix4(m);
 
     let best = null;
     let bestD = HOOK_DIST;
-    for (const e of this.entries) {
-      if (e === exclude) continue;
-      const theirs = this.hooks(e.part, e.opts);
-      if (!theirs || !theirs.sockets.length) continue;
-      const em = new THREE.Matrix4().makeRotationY(e.ry);
-      em.setPosition(e.x, e.y, e.z);
-      for (const s of theirs.sockets) {
-        if (plug.w > s.w + 0.01 || plug.h > s.h + 0.01) continue;
-        const sw = new THREE.Vector3(s.x, s.y, s.z).applyMatrix4(em);
-        const d = plugWorld.distanceTo(sw);
-        if (d < bestD) { bestD = d; best = { sw, s, e }; }
+    for (const plug of mine.plugs) {
+      const plugWorld = new THREE.Vector3(plug.x, plug.y, plug.z).applyMatrix4(m);
+      for (const e of this.entries) {
+        if (e === exclude) continue;
+        const theirs = this.hooks(e.part, e.opts);
+        if (!theirs || !theirs.sockets.length) continue;
+        const em = new THREE.Matrix4().makeRotationY(e.ry);
+        em.setPosition(e.x, e.y, e.z);
+        for (const s of theirs.sockets) {
+          if (s.kind !== plug.kind) continue;
+          if (plug.w > s.w + 0.01 || plug.h > s.h + 0.01) continue;
+          const sw = new THREE.Vector3(s.x, s.y, s.z).applyMatrix4(em);
+          const d = plugWorld.distanceTo(sw);
+          if (d < bestD) { bestD = d; best = { sw, s, e, plugWorld }; }
+        }
       }
     }
     if (!best) return false;
-    // окно встаёт ровно в проём: центр по центру, по высоте — на место
-    const dx = best.sw.x - plugWorld.x;
-    const dy = best.sw.y - plugWorld.y;
-    const dz = best.sw.z - plugWorld.z;
+    // вставка встаёт ровно в розетку: центр в центр, по высоте на место
+    const dx = best.sw.x - best.plugWorld.x;
+    const dy = best.sw.y - best.plugWorld.y;
+    const dz = best.sw.z - best.plugWorld.z;
     obj.position.set(x + dx, y + dy, z + dz);
     return true;
   }

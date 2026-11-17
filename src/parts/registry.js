@@ -28,9 +28,9 @@ import { FIRE_LADDER_DEFAULTS, createFireLadder } from './fire-ladder.js';
 import { BENCH_DEFAULTS, createBench } from './bench.js';
 import {
   WALL_MODULE_DEFAULTS, WINDOW_MODULE_DEFAULTS, DOOR_MODULE_DEFAULTS,
-  CORNER_DEFAULTS, TRIM_DEFAULTS,
+  CORNER_DEFAULTS, TRIM_DEFAULTS, SHUTTER_MODULE_DEFAULTS,
   createWallModule, createWindowModule, createDoorModule,
-  createCornerModule, createTrimModule,
+  createCornerModule, createTrimModule, createShutterModule,
 } from './building/wall.js';
 import {
   FLOOR_MODULE_DEFAULTS, ROOF_MODULE_DEFAULTS, BALCONY_MODULE_DEFAULTS,
@@ -59,16 +59,22 @@ import {
 import {
   POLY_PANEL_DEFAULTS, POLY_SHELTER_DEFAULTS, VENDING_DEFAULTS, BIN_DEFAULTS,
   CABLE_DEFAULTS, LAMP_DEFAULTS, STREET_DEFAULTS,
+  BOOM_BARRIER_DEFAULTS, KIOSK_DEFAULTS,
   createPolyPanel, createPolyShelter, createVending, createBin, createCable, createLamp, createStreet,
+  createBoomBarrier, createKiosk,
 } from './building/props.js';
+import {
+  TREE_DEFAULTS, BILLBOARD_DEFAULTS, BUS_STOP_DEFAULTS,
+  createTree, createBillboard, createBusStop,
+} from './building/street.js';
 import { DISTRICT_DEFAULTS, createDistrict } from './building/district.js';
 import {
   SKYSCRAPER_DEFAULTS, PARKING_DEFAULTS, RAMP_DEFAULTS,
   createSkyscraper, createParking, createRamp,
 } from './building/megastructure.js';
 import {
-  PIPE_RACK_DEFAULTS, AC_ARRAY_DEFAULTS, CHILLER_DEFAULTS,
-  createPipeRack, createAcArray, createChiller,
+  PIPE_RACK_DEFAULTS, AC_ARRAY_DEFAULTS, CHILLER_DEFAULTS, VENT_SHAFT_DEFAULTS,
+  createPipeRack, createAcArray, createChiller, createVentShaft,
 } from './building/utilities.js';
 import {
   STUDIO_DEFAULTS, TWOROOM_DEFAULTS, LOFT_DEFAULTS, BATHROOM_MODULE_DEFAULTS,
@@ -111,6 +117,7 @@ export const PARTS = [
         ['straight', 'Прямая'], ['zigzag', 'Зигзаг ±30°'],
         ['L', 'Г-образная'], ['arc', 'Дуга'],
       ]),
+      chk('startPost', 'Начальный столб (угол без двойного столба)'),
     ],
   },
   {
@@ -431,6 +438,9 @@ export const PARTS = [
     controls: [
       r('width', 'Ширина, м', 0.6, 3, 0.05),
       r('height', 'Высота, м', 0.6, 2.5, 0.05),
+      sel('shape', 'Форма', [
+        ['rect', 'Прямоугольное'], ['round', 'Круглое'], ['arched', 'Арочное'], ['ribbon', 'Ленточное'],
+      ]),
       r('face', 'Вылет фланца, м', 0.05, 0.3, 0.005),
       chk('casing', 'Фланец-наличник'),
       chk('mullion', 'Средник'),
@@ -445,12 +455,29 @@ export const PARTS = [
     controls: [
       r('width', 'Ширина, м', 0.8, 2, 0.05),
       r('height', 'Высота, м', 1.8, 2.6, 0.05),
+      sel('kind', 'Тип', [
+        ['single', 'Одностворчатая'], ['double', 'Двустворчатая'], ['sliding', 'Сдвижная'],
+      ]),
       r('face', 'Вылет фланца, м', 0.05, 0.3, 0.005),
       chk('casing', 'Фланец-наличник'),
       chk('handle', 'Ручка'),
       chk('step', 'Ступенька'),
       chk('neonSign', 'Неоновая вывеска'),
       r('neonLength', 'Длина вывески, м', 0.6, 2.5, 0.1),
+    ],
+  },
+  {
+    id: 'bld-shutter', group: 'Здания · киберпанк', label: 'Рольставни / секционные ворота',
+    create: createShutterModule, defaults: SHUTTER_MODULE_DEFAULTS, building: true,
+    controls: [
+      r('width', 'Ширина, м', 0.6, 6, 0.1),
+      r('height', 'Высота, м', 0.8, 5, 0.1),
+      sel('kind', 'Тип', [['roller', 'Рулонные'], ['sectional', 'Секционные']]),
+      r('slatHeight', 'Высота ламели, м', 0.08, 0.4, 0.01),
+      r('face', 'Вылет наличника, м', 0, 0.3, 0.005),
+      chk('windows', 'Окно-вставка'),
+      chk('handle', 'Ручка'),
+      chk('neon', 'Неоновая полоса'),
     ],
   },
   {
@@ -822,6 +849,73 @@ export const PARTS = [
     ],
   },
   {
+    id: 'bld-tree', group: 'Улица', label: 'Дерево / озеленение',
+    create: createTree, defaults: TREE_DEFAULTS, building: true,
+    controls: [
+      r('height', 'Высота, м', 1.5, 9, 0.1),
+      r('trunkRadius', 'Радиус ствола, м', 0.05, 0.3, 0.01),
+      sel('crown', 'Крона', [['round', 'Шар / кластер'], ['column', 'Колонновидная'], ['palm', 'Пальма']]),
+      r('crownRadius', 'Радиус кроны, м', 0.4, 2.5, 0.05),
+      chk('planter', 'Клумба-короб'),
+      r('planterSize', 'Сторона клумбы, м', 0.7, 3, 0.1),
+      chk('neon', 'Неоновая подсветка'),
+    ],
+  },
+  {
+    id: 'bld-billboard', group: 'Улица', label: 'Рекламный экран / билборд',
+    create: createBillboard, defaults: BILLBOARD_DEFAULTS, building: true,
+    controls: [
+      r('width', 'Ширина экрана, м', 1.2, 12, 0.1),
+      r('height', 'Высота экрана, м', 0.8, 6, 0.1),
+      r('legHeight', 'Высота опор, м', 0.6, 8, 0.1),
+      r('legs', 'Опор', 1, 4, 1, 0),
+      sel('screen', 'Экран', [['neon', 'Светится'], ['dark', 'Выключен']]),
+      chk('visor', 'Козырёк'),
+      chk('frame', 'Рама с рёбрами'),
+    ],
+  },
+  {
+    id: 'bld-bus-stop', group: 'Улица', label: 'Автобусная остановка',
+    create: createBusStop, defaults: BUS_STOP_DEFAULTS, building: true,
+    controls: [
+      r('width', 'Длина, м', 1.6, 8, 0.2),
+      r('depth', 'Глубина, м', 0.8, 3, 0.1),
+      r('height', 'Высота, м', 2, 4, 0.1),
+      r('posts', 'Стоек', 2, 6, 1, 0),
+      chk('backWall', 'Задняя стенка'),
+      chk('bench', 'Скамья'),
+      chk('ad', 'Лайтбокс с торца'),
+      chk('screen', 'Информационный экран'),
+      chk('roof', 'Крыша'),
+    ],
+  },
+  {
+    id: 'bld-kiosk', group: 'Улица', label: 'Ларёк / киоск',
+    create: createKiosk, defaults: KIOSK_DEFAULTS, building: true,
+    controls: [
+      r('width', 'Ширина, м', 1.2, 6, 0.1),
+      r('depth', 'Глубина, м', 1, 4, 0.1),
+      r('height', 'Высота, м', 1.8, 4, 0.1),
+      chk('counter', 'Окно с прилавком'),
+      chk('awning', 'Маркиза'),
+      chk('sign', 'Вывеска'),
+      chk('neon', 'Неоновая подсветка'),
+      sel('door', 'Дверь', [['side', 'Сбоку'], ['none', 'Без двери']]),
+    ],
+  },
+  {
+    id: 'bld-boom-barrier', group: 'Ограждение', label: 'Шлагбаум',
+    create: createBoomBarrier, defaults: BOOM_BARRIER_DEFAULTS,
+    controls: [
+      r('length', 'Длина стрелы, м', 1, 6, 0.1),
+      r('height', 'Высота оси, м', 0.6, 1.6, 0.05),
+      r('open', 'Подъём стрелы, °', 0, 90, 5, 0),
+      sel('body', 'Материал', [['metal', 'Металл'], ['plastic', 'Пластик']]),
+      chk('stand', 'Опора на конце'),
+      chk('neon', 'Неоновые полосы'),
+    ],
+  },
+  {
     id: 'bld-district', group: 'Здания · полимеры', label: 'Квартал (генератор)',
     create: createDistrict, defaults: DISTRICT_DEFAULTS, building: true,
     controls: [
@@ -914,6 +1008,9 @@ export const PARTS = [
       r('smallPipes', 'Мелких трасс', 0, 12, 1, 0),
       r('smallDiameter', 'Диаметр трассы, м', 0.03, 0.4, 0.01),
       r('supports', 'Опор', 1, 10, 1, 0),
+      sel('endNode', 'Торцевой узел', [
+        ['flange', 'Фланцы с болтами'], ['header', 'Торцевая плита (стык 90°)'], ['none', 'Без узла'],
+      ]),
       chk('flanges', 'Фланцы'),
       chk('valves', 'Вентиль'),
       chk('insulation', 'Изоляция магистралей'),
@@ -952,6 +1049,22 @@ export const PARTS = [
       chk('grille', 'Боковые решётки'),
       chk('legs', 'Опоры'),
       chk('ladder', 'Лесенка'),
+    ],
+  },
+  {
+    id: 'bld-vent-shaft', group: 'Здания · коммуникации', label: 'Вентиляционная шахта / стояк',
+    create: createVentShaft, defaults: VENT_SHAFT_DEFAULTS, building: true,
+    controls: [
+      r('width', 'Ширина, м', 0.3, 3, 0.05),
+      r('depth', 'Глубина, м', 0.3, 2.5, 0.05),
+      r('height', 'Высота, м', 1, 12, 0.25),
+      sel('shape', 'Сечение', [['rect', 'Прямоугольное'], ['round', 'Круглое']]),
+      r('grilles', 'Решёток', 0, 6, 1, 0),
+      chk('cap', 'Зонт-дефлектор'),
+      chk('base', 'Опорная рама'),
+      chk('bands', 'Бандажи'),
+      r('brackets', 'Кронштейнов к стене', 0, 4, 1, 0),
+      chk('neon', 'Неоновая полоса'),
     ],
   },
 
@@ -1100,6 +1213,7 @@ const GROUP_MAP = {
   'bld-bin': 'Улица', 'bld-neon': 'Улица',
   'bld-hvac': 'Инженерия', 'bld-pipes': 'Инженерия', 'bld-cable': 'Инженерия',
   'bld-pipe-rack': 'Инженерия', 'bld-ac-array': 'Инженерия', 'bld-chiller': 'Инженерия',
+  'bld-vent-shaft': 'Инженерия', 'bld-shutter': 'Каркас здания',
   'bld-district': 'Здания · высотки',
 };
 for (const p of PARTS) if (GROUP_MAP[p.id]) p.group = GROUP_MAP[p.id];
@@ -1142,6 +1256,7 @@ const SLOT_MAP = {
   'bld-wall': ['surface', 'metal'],
   'bld-window': ['metal'],
   'bld-door': ['surface', 'metal'],
+  'bld-shutter': ['surface', 'metal'],
   'bld-floor': ['surface', 'metal'],
   'bld-roof': ['surface', 'metal'],
   'bld-column': ['surface', 'metal'],
@@ -1167,6 +1282,11 @@ const SLOT_MAP = {
   'bld-cable': ['metal'],
   'bld-lamp': ['metal'],
   'bld-street': ['asphalt', 'surface'],
+  'bld-tree': ['metal', 'poly'],
+  'bld-billboard': ['metal', 'surface'],
+  'bld-bus-stop': ['metal', 'poly'],
+  'bld-kiosk': ['surface', 'metal'],
+  'bld-boom-barrier': ['metal', 'plastic'],
   'bld-district': ['surface', 'metal', 'asphalt', 'plastic'],
   'bld-skyscraper': ['surface', 'metal'],
   'bld-parking': ['asphalt', 'surface', 'metal'],
@@ -1174,6 +1294,7 @@ const SLOT_MAP = {
   'bld-pipe-rack': ['metal'],
   'bld-ac-array': ['metal'],
   'bld-chiller': ['metal', 'surface'],
+  'bld-vent-shaft': ['metal'],
   'apt-studio': ['wall', 'floor', 'metal'],
   'apt-two-room': ['wall', 'floor', 'metal'],
   'apt-loft': ['wall', 'floor', 'metal'],
@@ -1257,6 +1378,11 @@ export const ORIGINS = {
   'bld-cable': 'левый конец пролёта кабеля',
   'bld-lamp': 'основание фонаря',
   'bld-street': 'левый передний угол участка',
+  'bld-tree': 'центр клумбы на земле',
+  'bld-billboard': 'центр по низу экрана, опоры на земле',
+  'bld-bus-stop': 'левый передний угол павильона на земле',
+  'bld-kiosk': 'левый задний нижний угол на земле',
+  'bld-boom-barrier': 'центр тумбы на земле',
   'bld-district': 'левый передний угол квартала',
   'bld-skyscraper': 'левый передний нижний угол башни',
   'bld-parking': 'левый передний угол нижнего яруса парковки',
@@ -1264,6 +1390,8 @@ export const ORIGINS = {
   'bld-pipe-rack': 'левый конец эстакады труб',
   'bld-ac-array': 'левый край ряда кондиционеров',
   'bld-chiller': 'левый передний угол чиллера',
+  'bld-vent-shaft': 'центр основания на земле',
+  'bld-shutter': 'центр проёма, низ ворот (вставляются в проём стены)',
   'bld-ceiling': 'левый передний угол комнаты, на полу; потолок на высоте height',
   'bld-partition': 'левый передний угол на полу; фронт в +Z, длина в +X',
   'bld-beam': 'левый торец, центр сечения в y = 0, ось в +X',
@@ -1282,7 +1410,7 @@ export const ORIGINS = {
  * улица/инженерия, интерьеры. Группы без списка — в конце в порядке встречи. */
 const GROUP_ORDER = [
   'Ограждение', 'Каркас здания', 'Стойки и опоры', 'Доступ и лестницы',
-  'Мебель', 'Навесы и укрытия', 'Здания · киберпанк', 'Здания · высотки',
+  'Мебель', 'Навесы и укрытия', 'Обшивка и панели', 'Здания · киберпанк', 'Здания · высотки',
   'Улица', 'Инженерия', 'Квартиры · интерьеры',
 ];
 export const partGroups = () => {
@@ -1365,6 +1493,22 @@ export function hooksFor(id, opts = null) {
   if (id === 'bld-door') {
     const o = { ...DOOR_MODULE_DEFAULTS, ...opts };
     return { sockets: [], plugs: [{ kind: 'opening', x: 0, y: o.height / 2, z: 0, w: o.width, h: o.height }] };
+  }
+  // рольставни встают в проём стены как дверь
+  if (id === 'bld-shutter') {
+    const o = { ...SHUTTER_MODULE_DEFAULTS, ...opts };
+    return { sockets: [], plugs: [{ kind: 'opening', x: 0, y: o.height / 2, z: 0, w: o.width, h: o.height }] };
+  }
+  // забор: столбы — «розетки», торцы секции — «штекеры». Секция без начального
+  // столба (startPost: false) садится точно в чужой столб — угол без двойного столба
+  if (id === 'fence') {
+    const o = { ...FENCE_DEFAULTS, ...opts };
+    if (o.layout !== 'straight') return null;
+    const span = Math.max(1, Math.round(o.sections)) * o.sectionWidth;
+    const post = (px) => ({ kind: 'post', x: px, y: 0, z: 0, w: 0, h: 0 });
+    const sockets = [post(span)];
+    if (o.startPost) sockets.push(post(0));
+    return { sockets, plugs: [post(0), post(span)] };
   }
   return null;
 }

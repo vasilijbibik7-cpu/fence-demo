@@ -134,7 +134,7 @@ export const VENDING_DEFAULTS = {
   seed: 5,
 };
 
-/** Торговый автомат — витрина с неоном, экран и товар. */
+/** Торговый автомат: витрина с товаром, панель управления, лоток, неон. */
 export function createVending(options = {}, materials) {
   const o = { ...VENDING_DEFAULTS, ...options };
   const group = new THREE.Group();
@@ -142,53 +142,94 @@ export function createVending(options = {}, materials) {
 
   const metal = materials.metal || materials.frame;
   const plastic = o.body === 'metal' ? metal : (materials.plastic || metal);
+  const inner = materials.poly || plastic;
+  const glow = materials.neon;
+  const glass = materials.glass;
   const rand = rng(o.seed);
   const w = o.width, h = o.height, d = o.depth;
+  const cx = w / 2;          // центр по X
+  const zF = 0;              // фасад (origin — левый задний нижний угол)
 
-  // корпус (фронт автомата смотрит в +Z, как и у стен)
-  add(group, slab(w, h, d, plastic, 1.5), 'Body', w / 2, h / 2, -d / 2);
-  // витрина (угол в фасаде)
-  const glass = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.82, h * 0.62), materials.glass);
-  glass.name = 'Glass';
-  glass.position.set(w / 2, h * 0.58, 0.005);
-  group.add(glass);
+  /* ---- корпус, цоколь с подсветкой ---- */
+  add(group, slab(w, h - 0.12, d, plastic, 1.5), 'Body', cx, 0.12 + (h - 0.12) / 2, -d / 2);
+  add(group, slab(w + 0.03, 0.12, d + 0.03, metal, 1), 'Plinth', cx, 0.06, -d / 2);
+  if (o.neon) add(group, slab(w * 0.94, 0.025, 0.02, glow, 1), 'PlinthGlow', cx, 0.13, zF + 0.015);
 
-  // неоновая рамка витрины
+  /* ---- верхний лайтбокс ---- */
+  add(group, slab(w, 0.3, 0.16, metal, 1), 'SignBox', cx, h - 0.16, -0.06);
   if (o.neon) {
-    const n = materials.neon;
-    const t = 0.03;
-    add(group, slab(w * 0.86, t, t, n, 1), 'Neon_Top', w / 2, h * 0.58 + h * 0.31, 0.025);
-    add(group, slab(w * 0.86, t, t, n, 1), 'Neon_Bottom', w / 2, h * 0.58 - h * 0.31, 0.025);
-    add(group, slab(t, h * 0.62, t, n, 1), 'Neon_Left', w / 2 - w * 0.43, h * 0.58, 0.025);
-    add(group, slab(t, h * 0.62, t, n, 1), 'Neon_Right', w / 2 + w * 0.43, h * 0.58, 0.025);
+    add(group, slab(w * 0.9, 0.2, 0.02, glow, 1), 'SignGlow', cx, h - 0.16, 0.018);
+    add(group, slab(w * 0.9, 0.025, 0.025, glow, 1), 'SignEdge', cx, h - 0.33, 0.02);
   }
 
-  // полки + товар
+  /* ---- витрина: тёмная задняя панель, полки, ценники, товар ---- */
+  const dw = w * 0.62, dh = h * 0.62;
+  const dx = w * 0.36, dy = h * 0.56;
+  add(group, slab(dw, dh, 0.02, inner, 1), 'InnerBack', dx, dy, -0.055);
   const shelves = Math.max(1, Math.round(o.shelves));
+  const shelfY0 = dy - dh / 2 + 0.07;
+  const shelfStep = (dh - 0.14) / shelves;
   for (let i = 0; i < shelves; i++) {
-    const y = h * 0.3 + (i * h * 0.5) / shelves;
-    add(group, slab(w * 0.78, 0.02, d * 0.5, metal, 1), `Shelf_${i}`, w / 2, y, -d * 0.3);
+    const sy = shelfY0 + i * shelfStep;
+    add(group, slab(dw * 0.96, 0.018, 0.3, metal, 1), `Shelf_${i}`, dx, sy, -0.09);
+    add(group, slab(dw * 0.9, 0.018, 0.018, glow, 1), `PriceRail_${i}`, dx, sy + 0.014, -0.05);
     if (o.products) {
-      const n = 3 + Math.floor(rand() * 3);
+      const n = 4 + Math.floor(rand() * 2);
       for (let k = 0; k < n; k++) {
-        const px = w * 0.12 + (k * w * 0.76) / n + 0.04;
-        const box = slab(0.07, 0.16, 0.06, plastic, 1);
-        add(group, box, `Product_${i}_${k}`, px, y + 0.09, -d * 0.3);
+        const pw = 0.05 + rand() * 0.045;
+        const ph = 0.09 + rand() * 0.09;
+        const px = dx - dw * 0.42 + ((k + 0.5) * dw * 0.84) / n;
+        const isGlow = rand() < 0.22;
+        add(group, slab(pw, ph, 0.07, isGlow ? glow : plastic, 1),
+          `Product_${i}_${k}`, px, sy + ph / 2 + 0.012, -0.1);
       }
     }
   }
 
-  // экран и кнопки
-  if (o.screen) {
-    add(group, slab(w * 0.78, h * 0.2, 0.03, materials.neon, 1), 'Screen', w / 2, h * 0.87, 0.02);
-    for (let i = 0; i < 4; i++) {
-      add(group, slab(0.06, 0.03, 0.04, metal, 1), `Button_${i}`, w * 0.2 + i * 0.16, h * 0.74, 0.03);
-    }
+  /* ---- стекло двери и рама ---- */
+  const pane = new THREE.Mesh(new THREE.PlaneGeometry(dw, dh), glass);
+  pane.name = 'Glass';
+  pane.position.set(dx, dy, zF + 0.002);
+  group.add(pane);
+  const fr = 0.035;
+  add(group, slab(dw + fr * 2, fr, 0.06, metal, 1), 'DoorFrameTop', dx, dy + dh / 2 + fr / 2, zF - 0.01);
+  add(group, slab(dw + fr * 2, fr, 0.06, metal, 1), 'DoorFrameBottom', dx, dy - dh / 2 - fr / 2, zF - 0.01);
+  add(group, slab(fr, dh, 0.06, metal, 1), 'DoorFrameLeft', dx - dw / 2 - fr / 2, dy, zF - 0.01);
+  add(group, slab(fr, dh, 0.06, metal, 1), 'DoorFrameRight', dx + dw / 2 + fr / 2, dy, zF - 0.01);
+  add(group, slab(0.02, 0.22, 0.035, metal, 1), 'DoorHandle', dx + dw / 2 + 0.012, dy - 0.06, zF + 0.02);
+  if (o.neon) {
+    add(group, slab(dw + fr * 2, 0.018, 0.018, glow, 1), 'NeonTop', dx, dy + dh / 2 + fr + 0.02, zF + 0.03);
+    add(group, slab(0.018, dh + fr * 2, 0.018, glow, 1), 'NeonL', dx - dw / 2 - fr - 0.02, dy, zF + 0.03);
+    add(group, slab(0.018, dh + fr * 2, 0.018, glow, 1), 'NeonR', dx + dw / 2 + fr + 0.02, dy, zF + 0.03);
   }
 
-  // цоколь и ножки
-  add(group, slab(w, 0.08, d, metal, 1), 'Base', w / 2, 0.04, -d / 2);
-  add(group, slab(w * 0.9, 0.05, 0.02, materials.neon, 1), 'BaseGlow', w / 2, 0.1, 0.015);
+  /* ---- панель управления справа ---- */
+  const pw0 = w * 0.27;
+  const px0 = w * 0.7;
+  add(group, slab(pw0, h * 0.52, 0.03, metal, 1), 'Panel', px0 + pw0 / 2, h * 0.58, zF - 0.006);
+  if (o.screen) {
+    add(group, slab(pw0 * 0.84, 0.16, 0.02, glow, 1), 'Screen', px0 + pw0 / 2, h * 0.77, zF + 0.012);
+    for (let r0 = 0; r0 < 4; r0++) {
+      for (let c0 = 0; c0 < 3; c0++) {
+        add(group, slab(pw0 * 0.18, 0.032, 0.018, metal, 1), `Key_${r0}_${c0}`,
+          px0 + pw0 * (0.3 + c0 * 0.2), h * 0.63 - r0 * 0.052, zF + 0.012);
+      }
+    }
+    add(group, slab(pw0 * 0.56, 0.05, 0.03, inner, 1), 'CardReader', px0 + pw0 / 2, h * 0.44, zF + 0.01);
+    add(group, slab(0.03, 0.018, 0.018, glow, 1), 'CardLed', px0 + pw0 * 0.78, h * 0.44, zF + 0.022);
+  }
+
+  /* ---- лоток выдачи ---- */
+  add(group, slab(w * 0.3, 0.16, 0.05, metal, 1), 'Tray', w * 0.42, h * 0.16, zF - 0.02);
+  add(group, slab(w * 0.26, 0.1, 0.02, inner, 1), 'TrayFlap', w * 0.42, h * 0.17, zF + 0.008);
+
+  /* ---- боковина: вентиляция и неон ---- */
+  for (let i = 0; i < 4; i++) {
+    add(group, slab(0.02, 0.03, d * 0.46, inner, 1), `Vent_${i}`, -0.008, h * (0.56 + i * 0.05), -d / 2);
+  }
+  if (o.neon) {
+    add(group, slab(0.018, h * 0.78, 0.018, glow, 1), 'SideNeon', w + 0.008, h * 0.44, zF - 0.02);
+  }
 
   group.userData = { part: 'bld-vending', options: o, stats: partStats(group) };
   return group;
@@ -481,5 +522,186 @@ export function createStreet(options = {}, materials) {
   }
 
   group.userData = { part: 'bld-street', options: o, stats: partStats(group) };
+  return group;
+}
+
+/* --------------------------------------------------------- шлагбаум -- */
+
+export const BOOM_BARRIER_DEFAULTS = {
+  length: 3.2,       // длина стрелы, м
+  height: 1.05,      // высота оси стрелы, м
+  open: 0,           // угол подъёма стрелы, ° (0 — опущена)
+  stand: true,       // опора-стойка на конце стрелы
+  neon: true,        // неоновые полосы на стреле
+  body: 'metal',     // metal | plastic
+};
+
+/** Шлагбаум: тумба с приводом, стрела с неоном, опора на конце. */
+export function createBoomBarrier(options = {}, materials) {
+  const o = { ...BOOM_BARRIER_DEFAULTS, ...options };
+  const group = new THREE.Group();
+  group.name = 'BoomBarrier';
+
+  const metal = materials.metal || materials.frame;
+  const body = o.body === 'plastic' ? (materials.plastic || metal) : metal;
+  const glow = materials.neon;
+  const L = Math.max(1, o.length);
+  const H = Math.max(0.6, o.height);
+
+  // тумба: цоколь, корпус, привод, хомут
+  add(group, slab(0.52, 0.08, 0.52, metal, 1), 'Base', 0.17, 0.04, 0);
+  add(group, slab(0.34, 0.82, 0.34, body, 1), 'Post', 0.17, 0.49, 0);
+  add(group, slab(0.38, 0.05, 0.38, metal, 1), 'PostBand', 0.17, 0.9, 0);
+  add(group, slab(0.3, 0.3, 0.4, metal, 1), 'Drive', 0.17, H, 0.02);
+  add(group, slab(0.34, 0.04, 0.44, metal, 1), 'DriveCap', 0.17, H + 0.17, 0.02);
+  if (o.neon && glow) {
+    add(group, slab(0.02, 0.5, 0.02, glow, 1), 'PostNeon', 0.345, 0.55, 0.16);
+  }
+
+  // стрела: подгруппа с шарниром у привода
+  const arm = new THREE.Group();
+  arm.name = 'Arm';
+  arm.position.set(0.2, H, 0.02);
+  arm.rotation.z = (o.open * Math.PI) / 180;
+
+  add(arm, slab(L, 0.1, 0.08, body, 1), 'Beam', L / 2, 0, 0);
+  add(arm, slab(0.16, 0.18, 0.14, metal, 1), 'Hinge', 0.02, 0, 0);
+  // светоотражающие/неоновые полосы по обеим граням
+  if (o.neon && glow) {
+    add(arm, slab(L * 0.88, 0.022, 0.022, glow, 1), 'NeonFront', L / 2, 0.02, 0.042);
+    add(arm, slab(L * 0.88, 0.022, 0.022, glow, 1), 'NeonBack', L / 2, 0.02, -0.042);
+  }
+  // тёмные сегменты-накладки
+  const segs = Math.max(3, Math.round(L / 0.8));
+  for (let i = 1; i < segs; i++) {
+    add(arm, slab(0.06, 0.112, 0.092, metal, 1), `Seg_${i}`, (L * i) / segs, 0, 0);
+  }
+  group.add(arm);
+
+  // опора на конце стрелы
+  if (o.stand) {
+    const sx = 0.2 + L + 0.06;
+    add(group, slab(0.22, 0.05, 0.22, metal, 1), 'StandBase', sx, 0.025, 0.02);
+    add(group, slab(0.08, H - 0.08, 0.08, metal, 1), 'StandPost', sx, (H - 0.08) / 2, 0.02);
+    // U-образная подставка
+    for (const sz of [-1, 1]) {
+      add(group, slab(0.06, 0.14, 0.02, metal, 1), `StandClaw_${sz}`, sx, H - 0.02, 0.02 + sz * 0.05);
+    }
+  }
+
+  group.userData = { part: 'bld-boom-barrier', options: o, stats: partStats(group) };
+  return group;
+}
+
+/* ------------------------------------------------------------ киоск -- */
+
+export const KIOSK_DEFAULTS = {
+  width: 2.6,        // ширина, м
+  depth: 1.9,        // глубина, м
+  height: 2.3,       // высота, м
+  counter: true,     // окно с прилавком
+  awning: true,      // маркиза над окном
+  neon: true,        // неоновая подсветка
+  sign: true,        // вывеска над окном
+  door: 'side',      // side — дверь сбоку | none
+};
+
+/** Ларёк/киоск: корпус, окно с прилавком, маркиза, вывеска, неон. */
+export function createKiosk(options = {}, materials) {
+  const o = { ...KIOSK_DEFAULTS, ...options };
+  const group = new THREE.Group();
+  group.name = 'Kiosk';
+
+  const metal = materials.metal || materials.frame;
+  const surf = materials.surface || metal;
+  const glow = materials.neon;
+  const plastic = materials.plastic || surf;
+  const W = Math.max(1.2, o.width);
+  const D = Math.max(1.0, o.depth);
+  const H = Math.max(1.8, o.height);
+  const t = 0.08;               // толщина стен
+
+  // пол и цоколь
+  add(group, slab(W, 0.14, D, metal, 1), 'Plinth', W / 2, 0.07, -D / 2);
+  add(group, slab(W - 2 * t, 0.04, D - 2 * t, surf, 1), 'Floor', W / 2, 0.15, -D / 2);
+
+  // задняя и боковые стены
+  add(group, slab(W, H, t, plastic, 1), 'BackWall', W / 2, H / 2, -D + t / 2);
+  add(group, slab(t, H, D, plastic, 1), 'WallLeft', t / 2, H / 2, -D / 2);
+  add(group, slab(t, H, D, plastic, 1), 'WallRight', W - t / 2, H / 2, -D / 2);
+
+  // фасад с окном: полосы вокруг проёма
+  const wx0 = W * 0.14, wx1 = W * 0.86;
+  const wy0 = 1.05, wy1 = 1.95;
+  const band = (x, y, bw, bh) => {
+    if (bw > 0.01 && bh > 0.01) add(group, slab(bw, bh, t, plastic, 1), `Front_${x.toFixed(2)}`, x + bw / 2, y + bh / 2, -t / 2);
+  };
+  band(0, 0, W, wy0);
+  band(0, wy1, W, H - wy1);
+  band(0, wy0, wx0, wy1 - wy0);
+  band(wx1, wy0, W - wx1, wy1 - wy0);
+
+  // стекло окна
+  const pane = new THREE.Mesh(new THREE.PlaneGeometry(wx1 - wx0, wy1 - wy0), materials.glass);
+  pane.name = 'Window';
+  pane.position.set((wx0 + wx1) / 2, (wy0 + wy1) / 2, -0.005);
+  group.add(pane);
+
+  // внутренняя подсветка витрины (неоновые ленты под потолком окна и над прилавком)
+  if (o.neon && glow) {
+    add(group, slab((wx1 - wx0) * 0.9, 0.03, 0.03, glow, 1), 'WindowLightTop',
+      (wx0 + wx1) / 2, wy1 - 0.06, -0.07);
+    add(group, slab((wx1 - wx0) * 0.86, 0.02, 0.02, glow, 1), 'WindowLightLow',
+      (wx0 + wx1) / 2, wy0 + 0.05, -0.07);
+  }
+
+  // прилавок и внутренняя полка
+  if (o.counter) {
+    add(group, slab(wx1 - wx0 + 0.2, 0.06, 0.34, surf, 1), 'Counter',
+      (wx0 + wx1) / 2, wy0 + 0.03, 0.12);
+    add(group, slab(wx1 - wx0 - 0.1, 0.03, 0.42, metal, 1), 'InnerShelf',
+      (wx0 + wx1) / 2, 1.42, -0.38);
+    if (o.neon && glow) {
+      add(group, slab(wx1 - wx0, 0.02, 0.02, glow, 1), 'CounterNeon',
+        (wx0 + wx1) / 2, wy0 - 0.02, 0.29);
+    }
+  }
+
+  // вывеска над окном
+  if (o.sign) {
+    add(group, slab(W * 0.82, 0.34, 0.12, metal, 1), 'SignBox', W / 2, wy1 + 0.24, 0.02);
+    if (o.neon && glow) {
+      add(group, slab(W * 0.74, 0.22, 0.02, glow, 1), 'SignGlow', W / 2, wy1 + 0.24, 0.09);
+    }
+  }
+
+  // маркиза
+  if (o.awning) {
+    const aw = slab(W * 0.92, 0.05, 0.95, surf, 1);
+    add(group, aw, 'Awning', W / 2, wy1 + 0.02, 0.42);
+    aw.rotation.x = -0.16;
+    for (const sx of [-1, 1]) {
+      const strut = pipe(0.9, 0.025, 'z', metal, 1);
+      add(group, strut, `AwningStrut_${sx}`);
+      place(strut, [W / 2 + sx * W * 0.4, wy1 + 0.02, 0.03], [W / 2 + sx * W * 0.4, wy1 - 0.12, 0.8]);
+    }
+    if (o.neon && glow) {
+      add(group, slab(W * 0.86, 0.025, 0.025, glow, 1), 'AwningNeon', W / 2, wy1 - 0.02, 0.86);
+    }
+  }
+
+  // дверь сбоку
+  if (o.door === 'side') {
+    add(group, slab(0.05, 1.95, 0.72, metal, 1), 'Door', W + 0.002, 0.975, -D * 0.42);
+    add(group, slab(0.05, 0.06, 0.06, metal, 1), 'DoorHandle', W + 0.04, 1.0, -D * 0.42 + 0.28);
+  }
+
+  // крыша с козырьком и неоном
+  add(group, slab(W + 0.24, 0.09, D + 0.24, metal, 1), 'Roof', W / 2, H + 0.045, -D / 2);
+  if (o.neon && glow) {
+    add(group, slab(W + 0.2, 0.022, 0.022, glow, 1), 'RoofNeon', W / 2, H - 0.01, 0.13);
+  }
+
+  group.userData = { part: 'bld-kiosk', options: o, stats: partStats(group) };
   return group;
 }

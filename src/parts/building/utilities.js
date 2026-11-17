@@ -22,6 +22,7 @@ export const PIPE_RACK_DEFAULTS = {
   valves: true,        // вентили
   insulation: false,   // теплоизоляция (кожух с бандажами)
   supports: 3,         // число опор
+  endNode: 'flange',   // торец: flange — фланцы с болтами, header — торцевая плита (стык под 90°), none
   brackets: true,      // кронштейны к стене
   crossPipes: 0,       // поперечные трубы на втором ярусе
   ladder: false,       // лестница обслуживания
@@ -140,6 +141,40 @@ export function createPipeRack(options = {}, materials) {
     }
   }
 
+  // ---- торцевые узлы: фланцы с болтами / плита-коллектор ----
+  if ((o.endNode || 'flange') !== 'none') {
+    const L = o.length;
+    for (let i = 0; i < big; i++) {
+      const y = o.height - (i % 2) * (D * 1.3);
+      const z = z0 + i * D * 1.25;
+      const r = D / 2;
+      add(group, pipe(0.07, r * 1.16, 'x', metal, 1), `EndFlange_${i}`, L - 0.035, y, z);
+      for (const [dy, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        add(group, pipe(0.075, 0.02, 'x', metal, 1), `EndBolt_${i}_${dy}_${dz}`,
+          L - 0.035, y + dy * r * 0.82, z + dz * r * 0.82);
+      }
+    }
+    for (let i = 0; i < small; i++) {
+      const y = 0.45 + (i % 2) * (o.smallDiameter * 1.4);
+      const z = 0.08 + i * (o.smallDiameter * 1.3);
+      add(group, pipe(0.05, o.smallDiameter * 0.62, 'x', metal, 1),
+        `EndFlangeS_${i}`, L - 0.025, y, z);
+    }
+
+    // плита-коллектор: все трубы упираются в неё — торец годится под стык 90°
+    if (o.endNode === 'header') {
+      const yTop = o.height + D * 0.5 + 0.2;
+      const yBot = 0.2;
+      const zTop = backZ + 0.12;
+      const zBot = -0.08;
+      add(group, slab(0.07, yTop - yBot, zTop - zBot, metal, 1),
+        'EndPlate', L + 0.035, (yTop + yBot) / 2, (zTop + zBot) / 2);
+      [zBot + 0.16, zTop - 0.16].forEach((z, k) => {
+        add(group, slab(0.2, 0.08, 0.08, metal, 1), `EndPlateRib_${k}`, L + 0.17, yTop - 0.12, z);
+      });
+    }
+  }
+
   // ---- кронштейны к стене ----
   if (o.brackets) {
     const n = Math.max(2, Math.round(o.length / 2.5));
@@ -150,6 +185,103 @@ export function createPipeRack(options = {}, materials) {
   }
 
   group.userData = { part: 'bld-pipe-rack', options: o, stats: partStats(group) };
+  return group;
+}
+
+/* --------------------------------------------------------- ВЕНТШАХТА -- */
+
+export const VENT_SHAFT_DEFAULTS = {
+  width: 0.9,          // сторона шахты по X, м
+  depth: 0.7,          // сторона по Z, м
+  height: 4.5,         // высота, м
+  shape: 'rect',       // rect — прямоугольная | round — круглая
+  grilles: 3,          // решёток по высоте
+  cap: true,           // зонт-дефлектор сверху
+  base: true,          // опорная рама с анкерами
+  bands: true,         // бандажи-хомуты
+  brackets: 0,         // кронштейны к стене, шт.
+  neon: false,         // неоновая полоса
+};
+
+/** Вентиляционная шахта/стояк: ствол, решётки, зонт, опорная рама. */
+export function createVentShaft(options = {}, materials) {
+  const o = { ...VENT_SHAFT_DEFAULTS, ...options };
+  const group = new THREE.Group();
+  group.name = 'VentShaft';
+
+  const metal = materials.metal || materials.frame;
+  const dark = materials.plastic || materials.poly || metal;
+  const W = Math.max(0.3, o.width);
+  const D = Math.max(0.3, o.depth);
+  const H = Math.max(1, o.height);
+
+  // ствол
+  if (o.shape === 'round') {
+    const r = Math.min(W, D) / 2;
+    add(group, pipe(H, r, 'y', metal, 1), 'Shaft', 0, H / 2, 0);
+    if (o.bands) {
+      const nb = Math.max(2, Math.round(H / 1.2));
+      for (let i = 0; i < nb; i++) {
+        add(group, pipe(0.05, r * 1.06, 'y', metal, 1), `Band_${i}`, 0, (H * (i + 0.5)) / nb, 0);
+      }
+    }
+  } else {
+    add(group, slab(W, H, D, metal, 1), 'Shaft', 0, H / 2, 0);
+    if (o.bands) {
+      const nb = Math.max(2, Math.round(H / 1.2));
+      for (let i = 0; i < nb; i++) {
+        add(group, slab(W + 0.04, 0.06, D + 0.04, metal, 1), `Band_${i}`, 0, (H * (i + 0.5)) / nb, 0);
+      }
+    }
+  }
+
+  // решётки: утопленная панель + горизонтальные ламели
+  const ng = Math.max(0, Math.round(o.grilles));
+  for (let i = 0; i < ng; i++) {
+    const y = H * ((i + 0.75) / (ng + 0.5));
+    const gw = W * 0.72, gh = Math.min(0.7, H / (ng + 1.5));
+    add(group, slab(gw, gh, 0.03, dark, 1), `Grille_${i}`, 0, y, D / 2 + 0.015);
+    const rows = Math.max(3, Math.round(gh / 0.08));
+    for (let k = 0; k < rows; k++) {
+      add(group, slab(gw * 0.94, 0.025, 0.02, metal, 1), `GrilleSlat_${i}_${k}`,
+        0, y - gh / 2 + (gh * (k + 0.5)) / rows, D / 2 + 0.035);
+    }
+  }
+
+  // опорная рама с анкерами
+  if (o.base) {
+    add(group, slab(W + 0.3, 0.14, D + 0.3, metal, 1), 'Base', 0, 0.07, 0);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        add(group, pipe(0.03, 0.016, 'y', metal, 1), `BaseBolt_${sx}_${sz}`,
+          sx * (W / 2 + 0.09), 0.16, sz * (D / 2 + 0.09));
+      }
+    }
+  }
+
+  // зонт-дефлектор
+  if (o.cap) {
+    add(group, slab(W + 0.34, 0.07, D + 0.34, metal, 1), 'Cap', 0, H + 0.22, 0);
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.06, Math.min(W, D) * 0.42, 0.22, 10), metal);
+    add(group, cone, 'CapCone', 0, H + 0.36, 0);
+    for (const sx of [-1, 1]) {
+      add(group, slab(0.05, 0.2, 0.05, metal, 1), `CapPost_${sx}`, sx * (W / 2 - 0.04), H + 0.1, 0);
+    }
+  }
+
+  // кронштейны к стене
+  const nb = Math.max(0, Math.round(o.brackets || 0));
+  for (let i = 0; i < nb; i++) {
+    add(group, slab(0.08, 0.08, 0.5, metal, 1), `Bracket_${i}`,
+      0, H * ((i + 0.7) / (nb + 0.4)), -D / 2 - 0.22);
+  }
+
+  // неон
+  if (o.neon && materials.neon) {
+    add(group, slab(0.04, H * 0.8, 0.04, materials.neon, 1), 'NeonStrip', W / 2 + 0.02, H * 0.42, D / 2 + 0.02);
+  }
+
+  group.userData = { part: 'bld-vent-shaft', options: o, stats: partStats(group) };
   return group;
 }
 

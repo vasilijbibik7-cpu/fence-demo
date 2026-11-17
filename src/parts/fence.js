@@ -18,6 +18,7 @@ export const FENCE_DEFAULTS = {
   panelInset: 0.02,   // зазор панели до края столба, м
   bottomRail: 0.16,   // высота нижней перекладины над землёй, м
   topGap: 0.09,       // зазор от верхней перекладины до верха столба, м
+  startPost: true,    // столб в начале секции (false — стык в чужой столб, угол без двойного столба)
   layout: 'straight', // straight | zigzag | L | arc
   panelMode: 'alpha', // alpha | geo
   grateCell: 0.1,     // ячейка сетки в геометрическом режиме, м
@@ -83,7 +84,7 @@ export function createFence(options = {}, materials) {
     const len = o.sectionWidth;
     const start = new THREE.Vector3(px, 0, pz);
     const end = new THREE.Vector3(px + dx * len, 0, pz + dz * len);
-    postPositions.push(start);
+    if (i > 0 || o.startPost) postPositions.push(start);
 
     // ---------- панель ----------
     const panelW = Math.max(0.2, len - o.postSize - o.panelInset * 2);
