@@ -212,6 +212,7 @@ export class Constructor {
     this.hoverFace = null;       // комната под курсором в режиме пола
     this.slideTarget = null;     // окно/дверь едет по глухой стене: {entry,offsetX,ry,socket:{x,y,z}}
     this.lastSnapKind = 'grid';  // тип фиксации последнего снапа призрака
+    this.rightDown = null;       // ПКМ-нажатие (для отмены по клику без перетаскивания)
 
     this.onPointerDown = this.onPointerDown.bind(this);
     this.onPointerMove = this.onPointerMove.bind(this);
@@ -220,8 +221,55 @@ export class Constructor {
 
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointermove', this.onPointerMove);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());  // ПКМ — отмена, без меню браузера
     addEventListener('pointerup', this.onPointerUp);
     addEventListener('keydown', this.onKeyDown);
+  }
+
+  /**
+   * Отмена текущего действия (как Esc): активный контур/линия/прямоугольник закрываются,
+   * иначе снимается кисть/выделение. Правая кнопка мыши вызывает её по клику.
+   */
+  cancelAction() {
+    this.chainActive = false;
+    if (this.polyDrag) { this.finishPolyRun(); return true; }
+    if (this.rectDrag) { this.finishRectRun(); return true; }
+    if (this.spanRun) { this.finishSpanRun(); return true; }
+    this.chainPre = null;
+    this.chainPlaced = false;
+    if (this.brushId) { this.setBrush(null); return true; }
+    if (this.selected) { this.select(null); return true; }
+    return false;
+  }
+
+  /** Куда падает крыша: верх ближайших стен/колонн под курсором (уровень кровли, а не пола). */
+  roofBaseY(x, z) {
+    const face = this.roomAtPoint(x, z);
+    let best = null;
+    const use = (e) => { best = best === null ? e.box.max.y : Math.max(best, e.box.max.y); };
+    if (face) {
+      let cx = 0;
+      let cz = 0;
+      for (const pt of face.pts) { cx += pt.x; cz += pt.z; }
+      cx /= face.pts.length;
+      cz /= face.pts.length;
+      let r = 0;
+      for (const pt of face.pts) r = Math.max(r, Math.hypot(pt.x - cx, pt.z - cz));
+      for (const e of this.entries) {
+        if (e.part !== 'bld-wall' && e.part !== 'bld-column') continue;
+        const b = e.box;
+        if (Math.hypot((b.min.x + b.max.x) / 2 - cx, (b.min.z + b.max.z) / 2 - cz) <= r + 1.5) use(e);
+      }
+    } else {
+      for (const e of this.entries) {
+        if (e.part !== 'bld-wall' && e.part !== 'bld-column') continue;
+        const b = e.box;
+        const dx = Math.max(b.min.x - x, 0, x - b.max.x);
+        const dz = Math.max(b.min.z - z, 0, z - b.max.z);
+        if (Math.hypot(dx, dz) <= 2.0) use(e);
+      }
+    }
+    return best;
   }
 
   /* ---------------------------------------------------------- режим -- */
@@ -393,7 +441,13 @@ export class Constructor {
     if (!this.ghost || !this.lastPointer) return;
     const p = this.groundPoint(this.lastPointer);
     if (!p) return;
-    const s = this.snap(this.ghost, this.ghostLocalBox, p.x, p.z, this.level, this.ghost.rotation.y, {
+    // крыша/кровля сами поднимаются на верх стен под курсором (уровень кровли, не пола)
+    let rawY = this.level;
+    if (this.isRoofPart(this.brushId)) {
+      const top = this.roofBaseY(p.x, p.z);
+      if (top !== null) rawY = top;
+    }
+    const s = this.snap(this.ghost, this.ghostLocalBox, p.x, p.z, rawY, this.ghost.rotation.y, {
       snapY: true, partId: this.brushId, partOpts: this.brushOpts, free: this.lastPointer.altKey,
     });
     this.marker.position.set(s.x, s.y + 0.012, s.z);
@@ -834,6 +888,11 @@ export class Constructor {
     this.place(false);
   }
 
+  /** Крыша/кровля садится на уровень стен автоматически, а не на пол. */
+  isRoofPart(id) {
+    return id === 'bld-roof' || id === 'bld-gable-roof';
+  }
+
   resetGhostScale() {
     if (this.ghost) this.ghost.scale.set(1, 1, 1);
   }
@@ -1087,7 +1146,7 @@ export class Constructor {
             opts.clip = clipped.map(([u, v]) => [u - u0, v - v0]);
           }
           if (run.roomMeta) opts._roomFill = run.roomMeta;
-          const entry = await this.addModule('bld-floor', wx0, run.startY, wz0, ry, opts);
+          const entry = await this.addModule(run.partId || 'bld-floor', wx0, run.startY, wz0, ry, opts);
           if (entry) { placed++; this.chainPlaced = true; }
         }
       }
@@ -1415,6 +1474,10 @@ export class Constructor {
   updateRoomHover(e) {
     const p = this.groundPoint(e);
     const face = p ? this.roomAtPoint(p.x, p.z) : null;
+    // крыша показывается на верху стен комнаты, пол — на полу
+    const hoverY = this.isRoofPart(this.brushId)
+      ? (p ? (this.roofBaseY(p.x, p.z) ?? 0) : 0)
+      : (this.ghost ? this.ghost.position.y : 0);
     if (face !== this.hoverFace) {
       this.hoverFace = face;
       if (face) {
@@ -1423,7 +1486,7 @@ export class Constructor {
         geo.rotateX(Math.PI / 2);
         this.polyPreview.geometry.dispose();
         this.polyPreview.geometry = geo;
-        this.polyPreview.position.y = ((this.ghost ? this.ghost.position.y : 0) + 0.03);
+        this.polyPreview.position.y = hoverY + 0.03;
         this.polyPreview.visible = true;
         if (this.ghost) this.ghost.visible = false;
         if (this.onPolyPreview) this.onPolyPreview({ room: true, area: face.area, count: face.pts.length });
@@ -1434,7 +1497,8 @@ export class Constructor {
       }
     }
     if (face) {
-      this.marker.position.set(p.x, (this.ghost ? this.ghost.position.y : 0) + 0.012, p.z);
+      this.polyPreview.position.y = hoverY + 0.03;
+      this.marker.position.set(p.x, hoverY + 0.012, p.z);
       this.marker.material.color.setHex(0x7dff8a);
       this.marker.visible = true;
     } else if (this.ghost) {
@@ -1652,7 +1716,13 @@ export class Constructor {
   }
 
   onPointerDown(e) {
-    if (!this.enabled || e.button !== 0) return;
+    if (!this.enabled) return;
+    if (e.button === 2) {
+      // ПКМ: отмена текущего действия; перетаскивание ПКМ оставляем камере
+      this.rightDown = { x: e.clientX, y: e.clientY, cancelled: false };
+      return;
+    }
+    if (e.button !== 0) return;
     this.lastPointer = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey };
 
     if (this.brushId) {
@@ -1721,14 +1791,48 @@ export class Constructor {
       this.chainPre = this.snapshot();
       this.chainPlaced = false;
       if (isRect) {
-        // пол/кровля: не ставим сразу, а начинаем прямоугольник от этой точки
+        // клик крышей внутри замкнутой комнаты — кроем её целиком по верху стен
+        if (this.brushId === 'bld-roof') {
+          const gp = this.groundPoint(e);
+          const face = gp ? this.roomAtPoint(gp.x, gp.z) : null;
+          if (face) {
+            this.chainPre = null;
+            this.hideRectPreview();
+            const startY = this.roofBaseY(gp.x, gp.z) ?? 0;
+            const tileW = (this.brushOpts && this.brushOpts.width) || 3;
+            const tileD = (this.brushOpts && this.brushOpts.depth) || 3;
+            const slabOpts = { ...(this.brushOpts || {}) };
+            const run = {
+              partId: 'bld-roof',
+              points: face.pts.map((pt) => ({ x: pt.x, y: startY, z: pt.z })),
+              startY,
+              tileW,
+              tileD,
+              slabOpts,
+              roomMeta: {
+                gid: this.nextRoomGid(),
+                face: face.pts.map((pt) => ({ x: pt.x, z: pt.z })),
+                levelY: startY,
+                tileW,
+                tileD,
+                opts: slabOpts,
+              },
+              ry: 0,
+              cursor: { x: gp.x, z: gp.z },
+            };
+            this.fillPolygon(run);
+            return;
+          }
+        }
+        // не ставим сразу, а начинаем прямоугольник от этой точки
         let startPt;
         if (this.ghost) {
           startPt = { x: this.ghost.position.x, y: this.ghost.position.y, z: this.ghost.position.z };
         } else {
           const p = this.groundPoint(e);
           if (!p) { this.chainPre = null; return; }
-          startPt = { x: Math.round(p.x / GRID) * GRID, y: 0, z: Math.round(p.z / GRID) * GRID };
+          const y = this.isRoofPart(this.brushId) ? (this.roofBaseY(p.x, p.z) ?? 0) : 0;
+          startPt = { x: Math.round(p.x / GRID) * GRID, y, z: Math.round(p.z / GRID) * GRID };
         }
         this.rectDrag = {
           partId: this.brushId,
@@ -1750,7 +1854,10 @@ export class Constructor {
         if (face) {
           this.hidePolyPreview();
           this.hoverFace = null;
-          const startY = this.ghost ? this.ghost.position.y : 0;
+          // пол устилается по полу, крыша — по верху стен комнаты
+          const startY = this.isRoofPart(this.brushId)
+            ? (this.roofBaseY(gp.x, gp.z) ?? 0)
+            : (this.ghost ? this.ghost.position.y : 0);
           const tileW = (this.brushOpts && this.brushOpts.width) || 3;
           const tileD = (this.brushOpts && this.brushOpts.depth) || 3;
           const slabOpts = { ...(this.brushOpts || {}) };
@@ -1882,7 +1989,8 @@ export class Constructor {
       return;
     }
 
-    if (this.brushId === 'bld-floor' && !this.polyDrag) {
+    // показ комнаты под курсором: пол и плоская крыша заливаются кликом внутрь
+    if ((this.brushId === 'bld-floor' || this.brushId === 'bld-roof') && !this.polyDrag && !this.rectDrag) {
       this.updateRoomHover(e);
       return;
     }
@@ -1904,7 +2012,14 @@ export class Constructor {
     }
   }
 
-  async onPointerUp() {
+  async onPointerUp(e) {
+    // ПКМ без перетаскивания (движение < 4px) — отмена действия; с движением — оставляем камере
+    if (this.rightDown) {
+      const moved = e ? Math.hypot(e.clientX - this.rightDown.x, e.clientY - this.rightDown.y) : 0;
+      const wasClick = moved < 4;
+      this.rightDown = null;
+      if (wasClick) { this.cancelAction(); return; }
+    }
     this.chainActive = false;
     if (this.polyDrag && this.polyDrag.held) {
       const run = this.polyDrag;

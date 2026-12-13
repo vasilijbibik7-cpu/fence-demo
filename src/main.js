@@ -689,7 +689,7 @@ const buildHint = () => `<kbd>${L('ЛКМ')}</kbd> ${L('поставить')} ·
   + `<kbd>WASD</kbd> ${L('панорама')} · <kbd>T</kbd> ${L('вид сверху')} · <kbd>Q</kbd><kbd>E</kbd> ${L('поворот')} · `
   + `<kbd>Ctrl</kbd>+<kbd>D</kbd> ${L('дубль')} · <kbd>Ctrl</kbd>+<kbd>Z</kbd> ${L('отмена')} · `
   + `<kbd>F</kbd> ${L('фокус')} · <kbd>Alt</kbd> ${L('без привязки')} · `
-  + `<kbd>Delete</kbd> ${L('удалить')} · <kbd>Esc</kbd> ${L('отмена')} · <kbd>${L('ПКМ')}</kbd> ${L('камера')}`;
+  + `<kbd>Delete</kbd> ${L('удалить')} · <kbd>Esc</kbd> / <kbd>${L('ПКМ')}</kbd> ${L('отмена')} · ${L('перетаскивание ПКМ — камера')}`;
 
 let hintTimer = 0;
 /** Показать подсказку и приглушить через 12 с (наведение вернёт полную яркость). */
@@ -1202,7 +1202,7 @@ function trayPartsForCat(id) {
       hp('bld-wall', 'Стена с сеткой окон', { variant: 'grid' }),
       hp('bld-corner'), hp('bld-column'),
       hp('bld-window'), hp('bld-door'), hp('bld-shutter'),
-      hp('bld-ceiling'), hp('bld-roof'), hp('bld-gable-roof'), hp('bld-balcony'),
+      hp('bld-ceiling'), hp('bld-roof'), hp('bld-balcony'),
       hp('stair'), hp('bld-catwalk'),
     ].filter((it) => it.part);
   }
@@ -1259,7 +1259,8 @@ function onPolyPreviewInfo(info) {
   clearTimeout(rectTextTimer);
   if (!info) { updateTraySelected(); return; }
   if (info.room) {
-    el.textContent = `${L('Комната')} · ${info.area.toFixed(1)} ${L('м²')} — ${L('клик зальёт пол')}`;
+    const action = state.part === 'bld-roof' ? L('клик закроет крышей') : L('клик зальёт пол');
+    el.textContent = `${L('Комната')} · ${info.area.toFixed(1)} ${L('м²')} — ${action}`;
     return;
   }
   if (info.done) {
@@ -1306,7 +1307,7 @@ function updateTraySelected() {
     : part.id === 'bld-floor'
       ? L('комната: клик внутри зальёт пол, или полигон по точкам')
       : part.id === 'bld-roof'
-        ? L('прямоугольник: зажал и потянул или клик-клик по углам')
+        ? L('крыша: клик внутри комнаты или прямоугольник на верх стен')
         : L('клик, тяните или ведите цепочку'));
   el.append(name, dim);
 }

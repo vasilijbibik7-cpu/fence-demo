@@ -760,6 +760,7 @@ const EN = {
   'без привязки': 'free placement',
   'удалить': 'delete',
   'камера': 'camera',
+  'перетаскивание ПКМ — камера': 'RMB drag — camera',
   '↺ Сбросить параметры': '↺ Reset parameters',
   'Параметры применяются к выбранному модулю на месте: позиция и поворот сохраняются.': 'Parameters apply to the selected module in place: position and rotation are kept.',
   'сцена пуста — выберите модуль в каталоге и кликните по земле': 'scene is empty — pick a module in the catalog and click the ground',
@@ -796,7 +797,7 @@ const EN = {
   'с дверью': 'door',
   'линией: клик-клик по углам или зажал и потянул': 'line: click-click by corners or hold & drag',
   'комната: клик внутри зальёт пол, или полигон по точкам': 'room: click inside to fill, or polygon by points',
-  'прямоугольник: зажал и потянул или клик-клик по углам': 'rectangle: hold & drag or click-click by corners',
+  'крыша: клик внутри комнаты или прямоугольник на верх стен': 'roof: click inside a room or rectangle onto the wall tops',
   'клик, тяните или ведите цепочку': 'click, drag or chain-place',
   'Готовим модуль...': 'Preparing module...',
   'Ошибка модуля: ': 'Module error: ',
@@ -823,6 +824,7 @@ const EN = {
   'Комната': 'Room',
   'м²': 'm²',
   'клик зальёт пол': 'click to fill the floor',
+  'клик закроет крышей': 'click to cover with roof',
 };
 
 let lang = (() => {
