@@ -114,6 +114,7 @@ export class Constructor {
     this.chainPlaced = false;
     this.spanRun = null;         // линия пролёта (забор/стена): {partId,points,held,moved,...}
     this.pendingSpanCommit = null;
+    this.slideTarget = null;     // окно/дверь едет по глухой стене: {entry,offsetX,ry,socket:{x,y,z}}
     this.lastSnapKind = 'grid';  // тип фиксации последнего снапа призрака
 
     this.onPointerDown = this.onPointerDown.bind(this);
@@ -257,6 +258,7 @@ export class Constructor {
   }
 
   clearGhost() {
+    this.slideTarget = null;
     this.clearSnapDots();
     if (!this.ghost) return;
     this.scene.remove(this.ghost);
@@ -299,10 +301,22 @@ export class Constructor {
     this.marker.position.set(s.x, s.y + 0.012, s.z);
     this.marker.visible = true;
     this.lastSnapKind = s.kind;
+    // окно/дверь на глухой стене: едет по её плоскости (проём появится при постановке)
+    this.slideTarget = null;
+    if (s.kind !== 'opening') {
+      const slide = this.slideTargetFromPointer();
+      if (slide) {
+        this.slideTarget = slide;
+        this.ghost.position.set(slide.x, slide.y, slide.z);
+        this.ghost.rotation.y = slide.ry;
+        this.marker.position.set(slide.socket.x, slide.entry.y + 0.012, slide.socket.z);
+        this.lastSnapKind = 'opening';
+      }
+    }
     // цвет кольца = тип фиксации: проём — зелёный, сосед/верх — синий/янтарь, сетка — приглушён
-    this.marker.material.color.setHex(s.kind === 'opening' ? 0x7dff8a
-      : s.kind === 'neighbor' ? 0x5ad2ff
-        : s.kind === 'top' ? 0xffd08a : 0x6f8fa8);
+    this.marker.material.color.setHex(this.lastSnapKind === 'opening' ? 0x7dff8a
+      : this.lastSnapKind === 'neighbor' ? 0x5ad2ff
+        : this.lastSnapKind === 'top' ? 0xffd08a : 0x6f8fa8);
     this.updateSnapDots(this.ghost, this.ghost.rotation.y, this.brushId, this.brushOpts, null);
   }
 
@@ -505,6 +519,81 @@ export class Constructor {
       const hot = best && best.socketW === s.w;
       put(s.w, hot ? 0x7dff8a : 0x5ad2ff, hot ? 1.7 : 0.85);
     }
+  }
+
+  /**
+   * Слайд вставки (окно/дверь/рольставни) по глухой стене: луч через курсор бьёт
+   * в стену без проёма — позиция вставки скользит вдоль неё с клампом по краям.
+   * На постановке стена перестраивается с проёмом в этой точке (см. place()).
+   */
+  slideTargetFromPointer() {
+    const inserts = ['bld-window', 'bld-door', 'bld-shutter'];
+    if (!inserts.includes(this.brushId) || !this.lastPointer) return null;
+    const io = this.brushOpts || {};
+    const insW = io.width || 1;
+    const insH = io.height || 1.5;
+    this.raycaster.setFromCamera(this.ndc(this.lastPointer), this.camera);
+    const hits = this.raycaster.intersectObjects(this.group.children, true);
+    for (const h of hits) {
+      let o = h.object;
+      while (o.parent && o.parent !== this.group) o = o.parent;
+      if (o.parent !== this.group) continue;
+      const entry = this.entries.find((en) => en.group === o);
+      if (!entry || entry.part !== 'bld-wall') return null;
+      const variant = entry.opts && entry.opts.variant;
+      if (variant === 'window' || variant === 'door') return null;   // там уже проём — работает обычный снап
+      const size = entry.localBox.getSize(new THREE.Vector3());
+      const W = size.x;
+      if (insW > W - 0.5) return null;
+      const ow = Math.min(insW, W - 0.8);
+      const dirv = new THREE.Vector3(Math.cos(entry.ry), 0, -Math.sin(entry.ry));
+      const norm = new THREE.Vector3(Math.sin(entry.ry), 0, Math.cos(entry.ry));
+      const rel = h.point.clone().sub(new THREE.Vector3(entry.x, entry.y, entry.z));
+      const along = rel.dot(dirv);
+      const center = Math.max(ow / 2 + 0.12, Math.min(W - ow / 2 - 0.12, along));
+      const front = rel.dot(norm) >= 0;
+      const sill = this.brushId === 'bld-window' ? ((entry.opts && entry.opts.openSill) ?? 0.9) : 0;
+      const socket = new THREE.Vector3(entry.x, entry.y, entry.z)
+        .addScaledVector(dirv, center).add(new THREE.Vector3(0, sill + insH / 2, 0));
+      const plugY = this.brushId === 'bld-window' ? 0 : insH / 2;
+      return {
+        entry,
+        offsetX: center,
+        ry: front ? entry.ry : entry.ry + Math.PI,
+        x: socket.x, y: socket.y - plugY, z: socket.z,
+        socket: { x: socket.x, y: socket.y, z: socket.z },
+      };
+    }
+    return null;
+  }
+
+  /** Мировая точка розетки-проёма стены (после перестройки под вставку). */
+  socketWorldFor(entry) {
+    if (!this.hooks) return null;
+    const h = this.hooks(entry.part, entry.opts);
+    if (!h || !h.sockets || !h.sockets.length) return null;
+    const s = h.sockets[0];
+    const m = new THREE.Matrix4().makeRotationY(entry.ry);
+    m.setPosition(entry.x, entry.y, entry.z);
+    return new THREE.Vector3(s.x, s.y, s.z).applyMatrix4(m);
+  }
+
+  /** Перестроить глухую стену с проёмом под вставку точно в точке offsetX (от левого торца). */
+  async rebuildWallWithOpening(entry, offsetX) {
+    const io = this.brushOpts || {};
+    const W = entry.localBox.getSize(new THREE.Vector3()).x;
+    entry.opts = { ...(entry.opts || {}) };
+    if (this.brushId === 'bld-window') {
+      entry.opts.variant = 'window';
+      entry.opts.openW = io.width || 1.6;
+      entry.opts.openH = io.height || 1.5;
+    } else {
+      entry.opts.variant = 'door';
+      entry.opts.doorW = io.width || 1;
+      entry.opts.doorH = io.height || 2.2;
+    }
+    entry.opts.openX = offsetX - W / 2;
+    await this.rebuildEntry(entry);
   }
 
   /** Перекрывает ли footprint (AABB) уже поставленные модули (касание граней — не перекрытие). */
@@ -906,6 +995,28 @@ export class Constructor {
 
   async place(commit = true) {
     if (!this.ghost || !this.brushId || this.busy) return null;
+    // слайд по глухой стене: перестраиваем стену с проёмом в этой точке и ставим в него вставку
+    if (this.slideTarget) {
+      const slide = this.slideTarget;
+      this.busy = true;
+      const pre = commit ? this.snapshot() : null;
+      try {
+        await this.rebuildWallWithOpening(slide.entry, slide.offsetX);
+        const socket = this.socketWorldFor(slide.entry);
+        if (!socket) return null;
+        const plugY = this.brushId === 'bld-window' ? 0 : ((this.brushOpts && this.brushOpts.height) || 2.2) / 2;
+        const entry = await this.addModule(this.brushId, socket.x, socket.y - plugY, socket.z, slide.ry, this.brushOpts);
+        if (entry && commit) this._commit(pre);
+        if (entry && !commit) this.chainPlaced = true;
+        return entry;
+      } catch (err) {
+        console.error('slide place', err);
+        return null;
+      } finally {
+        this.busy = false;
+        this.notify();
+      }
+    }
     this.busy = true;
     const pre = commit ? this.snapshot() : null;
     try {

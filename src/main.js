@@ -1189,8 +1189,7 @@ function trayPartsForCat(id) {
     return [
       hp('bld-floor'),
       hp('bld-wall', 'Стена глухая', { variant: 'solid' }),
-      hp('bld-wall', 'Стена под окно', { variant: 'window' }),
-      hp('bld-wall', 'Стена с дверью', { variant: 'door' }),
+      hp('bld-wall', 'Стена с сеткой окон', { variant: 'grid' }),
       hp('bld-corner'), hp('bld-column'),
       hp('bld-window'), hp('bld-door'), hp('bld-shutter'),
       hp('bld-ceiling'), hp('bld-roof'), hp('bld-balcony'),
