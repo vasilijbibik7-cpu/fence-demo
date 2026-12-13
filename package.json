@@ -2,7 +2,7 @@
   "name": "fence-demo",
   "version": "1.0.0",
   "private": true,
-  "description": "MetalParts: библиотека параметрических металлоконструкций (three.js → Unity)",
+  "description": "MetalParts: parametric metalwork kit-of-parts (three.js → Unity)",
   "type": "module",
   "scripts": {
     "start": "node server.mjs",

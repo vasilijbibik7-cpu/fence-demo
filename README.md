@@ -1,3 +1,33 @@
+# fence-demo — MetalParts: parametric metalwork kit-of-parts (three.js → Unity)
+
+MetalParts is a library of parametric metal structures — kit-of-parts that
+snap together like a construction set: fences, gates and sliding gates,
+lattice walls, terrace railings, frames, pergolas, trusses, stairs,
+shelters, racks, bollards and benches. It is built with three.js and uses
+real PBR textures from ambientCG (CC0).
+
+Parts export to Unity as OBJ/GLB, or as a ready-made `Assets/MetalParts/`
+package with PBR maps, a `catalog.json`, and a C# editor script that assigns
+the textures to URP/HDRP materials automatically.
+
+The demo has two modes: **Library** — inspect a single part, and
+**Constructor** — place modules with the mouse, snapped to the grid and to
+neighbouring modules (see [docs/constructor.md](docs/constructor.md)).
+
+## Quick start
+
+```
+npm start                # -> http://localhost:8083  (or: node server.mjs)
+node server.mjs 9000     # another port
+```
+
+Everything is local: three.js is vendored in `vendor/`, textures live in
+`assets/textures/`, and no internet connection is needed.
+Common commands: `npm test` — parts smoke test, `npm run lint` — ESLint,
+`npm run build:unity` — build the Unity package.
+
+---
+
 # fence-demo — MetalParts: библиотека металлоконструкций (three.js → Unity)
 
 Библиотека параметрических металлоконструкций — «партии» (kit-of-parts), которые
