@@ -751,14 +751,73 @@ export class Constructor {
     await this.rebuildEntry(entry);
   }
 
-  /** Перекрывает ли footprint (AABB) уже поставленные модули (касание граней — не перекрытие). */
-  footprintOverlaps(box) {
+  /**
+   * Перекрывает ли footprint (AABB) уже поставленные модули (касание граней — не перекрытие).
+   * filter: какие записи учитывать — для заливок пола стены не мешают (их AABB у диагоналей
+   * раздут и ошибочно «съедал» плиты у наклонных стен), блокируют только полы/кровли.
+   */
+  footprintOverlaps(box, filter = null, { planar = false } = {}) {
     for (const e of this.entries) {
+      if (filter && !filter(e)) continue;
       const b = e.box;
       const ox = Math.min(box.max.x, b.max.x) - Math.max(box.min.x, b.min.x);
-      const oy = Math.min(box.max.y, b.max.y) - Math.max(box.min.y, b.min.y);
       const oz = Math.min(box.max.z, b.max.z) - Math.max(box.min.z, b.min.z);
+      // planar: у полов/кровель плиты лежат на одном уровне, по Y сравнивать нельзя
+      const oy = planar ? 1 : Math.min(box.max.y, b.max.y) - Math.max(box.min.y, b.min.y);
       if (ox > 0.02 && oy > 0.02 && oz > 0.02) return true;
+    }
+    return false;
+  }
+
+  /** Записи, которые блокируют заливку пола/кровли: такие же горизонтальные плиты. */
+  isSlabEntry(e) {
+    return e.part === 'bld-floor' || e.part === 'bld-roof' || e.part === 'bld-gable-roof' || e.part === 'bld-ceiling';
+  }
+
+  /**
+   * Пересечение двух повёрнутых прямоугольников на плане (SAT). Нужен для заливок:
+   * клетки повёрнуты вместе с сеткой, и их оси-выровненные AABB у диагональных стен
+   * перекрываются, хотя сами клетки лишь касаются рёбрами (из-за этого плиты «съедались»).
+   */
+  obbOverlap2D(ax, az, aw, ad, ary, bx, bz, bw, bd, bry) {
+    const EPS = 0.02;
+    // локальные оси поворота вокруг Y: X → (cos r, −sin r), Z → (sin r, cos r)
+    const axesOf = (r) => [[Math.cos(r), -Math.sin(r)], [Math.sin(r), Math.cos(r)]];
+    const rectOf = (cx, cz, w, d, r) => ({ c: [cx, cz], axes: axesOf(r), hw: w / 2, hd: d / 2 });
+    const A = rectOf(ax, az, aw, ad, ary);
+    const B = rectOf(bx, bz, bw, bd, bry);
+    const dirs = [...A.axes, ...B.axes];
+    for (const dir of dirs) {
+      const proj = (R) => {
+        const center = R.c[0] * dir[0] + R.c[1] * dir[1];
+        const radius = R.hw * Math.abs(R.axes[0][0] * dir[0] + R.axes[0][1] * dir[1])
+          + R.hd * Math.abs(R.axes[1][0] * dir[0] + R.axes[1][1] * dir[1]);
+        return { min: center - radius, max: center + radius };
+      };
+      const pa = proj(A);
+      const pb = proj(B);
+      if (Math.min(pa.max, pb.max) - Math.max(pa.min, pb.min) <= EPS) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Перекрывает ли номинальный прямоугольник клетки (центр cx,cz; размер w×d; поворот ry)
+   * уже поставленные плиты. У плит origin — угол, поэтому берём номинальные width/depth
+   * (обрезанная геометрия имела бы меньший AABB и смещённый угол → ложные перекрытия).
+   */
+  slabFootprintOverlaps(cx, cz, w, d, ry, levelY = null) {
+    for (const e of this.entries) {
+      if (!this.isSlabEntry(e)) continue;
+      // блокируют только плиты того же уровня (иначе кровля на верху стен «упиралась» бы в пол)
+      if (levelY !== null && Math.abs(e.y - levelY) > 0.3) continue;
+      const ew = (e.opts && e.opts.width) || 3;
+      const ed = (e.opts && e.opts.depth) || 3;
+      const c = Math.cos(e.ry);
+      const s = Math.sin(e.ry);
+      const ex = e.x + (ew / 2) * c + (ed / 2) * s;
+      const ez = e.z - (ew / 2) * s + (ed / 2) * c;
+      if (this.obbOverlap2D(cx, cz, w, d, ry, ex, ez, ew, ed, e.ry)) return true;
     }
     return false;
   }
@@ -837,11 +896,8 @@ export class Constructor {
     let placed = 0;
     let skipped = 0;
     try {
-      const isRoof = run.partId === 'bld-roof';
+      // крыша ставится одним модулем на весь план (конёк вдоль длинной стороны)
       const isGable = run.partId === 'bld-gable-roof';
-      const th = (isRoof || isGable) ? 0 : ((this.brushOpts && this.brushOpts.thickness) || 0.25);
-      const bodyH = isRoof ? ((this.brushOpts && this.brushOpts.deckThickness) || 0.2)
-        : isGable ? ((this.brushOpts && this.brushOpts.pitch) || 1.8) : 0;
       const bw = isGable ? run.w : run.pieceW;
       const bd = isGable ? run.d : run.pieceD;
       for (let ix = 0; ix < run.nx; ix++) {
@@ -849,11 +905,10 @@ export class Constructor {
           if (token !== this.fillToken) break;   // сцену очистили/сменили кисть посреди заливки
           const px = run.x0 + run.pieceW * ix;
           const pz = run.z0 + run.pieceD * iz;
-          const box = new THREE.Box3(
-            new THREE.Vector3(px, run.startY - th, pz),
-            new THREE.Vector3(px + bw, run.startY + bodyH, pz + bd),
-          );
-          if (this.footprintOverlaps(box)) { skipped++; continue; }
+          const cellRy = run.cellRy || 0;
+          const ccx = px + (bw / 2) * Math.cos(cellRy) + (bd / 2) * Math.sin(cellRy);
+          const ccz = pz - (bw / 2) * Math.sin(cellRy) + (bd / 2) * Math.cos(cellRy);
+          if (this.slabFootprintOverlaps(ccx, ccz, bw, bd, cellRy, run.startY)) { skipped++; continue; }
           const opts = { ...(this.brushOpts || {}), width: run.pieceW, depth: run.pieceD };
           const entry = await this.addModule(run.partId, px, run.startY, pz, run.cellRy || 0, opts);
           if (entry) { placed++; this.chainPlaced = true; }
@@ -1010,7 +1065,6 @@ export class Constructor {
       const nz = Math.max(1, Math.round(fd / tileD));
       const pieceW = fw / nx;
       const pieceD = fd / nz;
-      const th = (this.brushOpts && this.brushOpts.thickness) || 0.25;
       for (let ix = 0; ix < nx; ix++) {
         for (let iz = 0; iz < nz; iz++) {
           if (token !== this.fillToken) break;   // сцену очистили/сменили кисть посреди заливки
@@ -1022,13 +1076,12 @@ export class Constructor {
           if (area < 0.05) continue;
           const wx0 = p0.x + ax * u0 + vx * v0;
           const wz0 = p0.z + az * u0 + vz * v0;
-          const corners = [[u0, v0], [u0 + pieceW, v0], [u0, v0 + pieceD], [u0 + pieceW, v0 + pieceD]]
-            .map(([u, v]) => [p0.x + ax * u + vx * v, p0.z + az * u + vz * v]);
-          const box = new THREE.Box3(
-            new THREE.Vector3(Math.min(...corners.map((c) => c[0])), run.startY - th, Math.min(...corners.map((c) => c[1]))),
-            new THREE.Vector3(Math.max(...corners.map((c) => c[0])), run.startY, Math.max(...corners.map((c) => c[1]))),
-          );
-          if (this.footprintOverlaps(box)) { skipped++; continue; }
+          // центр клетки по осям поворота: origin плиты в углу (wx0,wz0), размер pieceW×pieceD
+          const cc = Math.cos(ry);
+          const cs = Math.sin(ry);
+          const cxm = wx0 + (pieceW / 2) * cc + (pieceD / 2) * cs;
+          const czm = wz0 - (pieceW / 2) * cs + (pieceD / 2) * cc;
+          if (this.slabFootprintOverlaps(cxm, czm, pieceW, pieceD, ry, run.startY)) { skipped++; continue; }
           const opts = { ...(run.slabOpts || this.brushOpts || {}), width: pieceW, depth: pieceD };
           if (area < pieceW * pieceD * 0.98) {
             opts.clip = clipped.map(([u, v]) => [u - u0, v - v0]);
@@ -1203,6 +1256,15 @@ export class Constructor {
         for (const id of verts.slice(0, -1)) {
           if (stack.length >= 2 && stack[stack.length - 2] === id) stack.pop();
           else stack.push(id);
+        }
+        // убрать коллинеарные вершины на прямых сторонах (лишние узлы от почти-схлопнутых стыков):
+        // иначе клиппинг плит пола по такой грани режется неверно
+        for (let i = stack.length - 1; i >= 0 && stack.length > 3; i--) {
+          const a = nodes.get(stack[(i - 1 + stack.length) % stack.length]);
+          const b = nodes.get(stack[i]);
+          const c = nodes.get(stack[(i + 1) % stack.length]);
+          const crossP = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+          if (Math.abs(crossP) < 1.5e-3) stack.splice(i, 1);
         }
         let area2 = 0;
         for (let i = 0; i < stack.length; i++) {

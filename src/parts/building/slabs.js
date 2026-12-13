@@ -9,7 +9,7 @@ export const FLOOR_MODULE_DEFAULTS = {
   width: 3.0,        // ширина плиты, м
   depth: 3.0,        // глубина, м
   thickness: 0.25,   // толщина плиты, м
-  edge: 'parapet',   // none | parapet | grate
+  edge: 'none',      // none (плоский пол) | parapet | grate
   parapet: 0.9,      // высота парапета, м
   beams: 3,          // число балок снизу
 };
