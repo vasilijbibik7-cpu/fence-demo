@@ -470,6 +470,7 @@ const constructor = new Constructor({
   hooks: (partId, opts) => hooksFor(partId, opts),
   onChange: () => updateBuildHud(),
   onRectPreview: (info) => onRectPreviewInfo(info),
+  onPolyPreview: (info) => onPolyPreviewInfo(info),
 });
 constructor.setEnabled(false);
 
@@ -1244,6 +1245,25 @@ function onRectPreviewInfo(info) {
   }
 }
 
+/** Текст трея во время полигона пола: счётчик вершин, по завершении — итог как у прямоугольника. */
+function onPolyPreviewInfo(info) {
+  const el = $('tray-selected');
+  if (!el) return;
+  clearTimeout(rectTextTimer);
+  if (!info) { updateTraySelected(); return; }
+  if (info.done) {
+    const skipped = info.skipped ? ` · пропущено занятых: ${info.skipped}` : '';
+    el.textContent = info.placed
+      ? `Готово: ${info.placed} плит · ${info.w.toFixed(1)}×${info.d.toFixed(1)} м${skipped}`
+      : 'В контуре нет места для плит';
+    rectTextTimer = setTimeout(updateTraySelected, 2500);
+  } else {
+    el.textContent = info.closing
+      ? 'Замыкаем контур — клик зафиксирует пол'
+      : `Пол по точкам: ${info.count} — кликайте углы комнаты`;
+  }
+}
+
 function updateTraySelected() {
   const el = $('tray-selected');
   if (!el) return;
@@ -1258,9 +1278,11 @@ function updateTraySelected() {
     : '';
   dim.textContent = ` · ${part.id}${variant} — ` + ((part.id === 'fence' || part.id === 'bld-wall')
     ? 'линией: клик-клик по углам или зажал и потянул'
-    : (part.id === 'bld-floor' || part.id === 'bld-roof')
-      ? 'прямоугольник: зажал и потянул или клик-клик по углам'
-      : 'клик, тяните или ведите цепочку');
+    : part.id === 'bld-floor'
+      ? 'полигон: кликайте углы комнаты, замкнуть — клик по первой точке или Enter'
+      : part.id === 'bld-roof'
+        ? 'прямоугольник: зажал и потянул или клик-клик по углам'
+        : 'клик, тяните или ведите цепочку');
   el.append(name, dim);
 }
 

@@ -18,6 +18,49 @@
 
 import * as THREE from 'three';
 
+/** Площадь полигона (shoelace, точки [x,y]). */
+function polygonArea(poly) {
+  let a = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i];
+    const [x2, y2] = poly[(i + 1) % poly.length];
+    a += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(a / 2);
+}
+
+/** Клиппинг полигона прямоугольником [u0,u1]×[v0,v1] (Sutherland–Hodgman, клиппер выпуклый). */
+function clipPolygonByRect(poly, u0, u1, v0, v1) {
+  const clipHalf = (pts, inside, intersect) => {
+    if (!pts.length) return pts;
+    const out = [];
+    let prev = pts[pts.length - 1];
+    let prevIn = inside(prev);
+    for (const cur of pts) {
+      const curIn = inside(cur);
+      if (curIn) {
+        if (!prevIn) out.push(intersect(prev, cur));
+        out.push(cur);
+      } else if (prevIn) {
+        out.push(intersect(prev, cur));
+      }
+      prev = cur;
+      prevIn = curIn;
+    }
+    return out;
+  };
+  const at = (axis, val) => (a, b) => {
+    const t = (val - a[axis]) / (b[axis] - a[axis]);
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  };
+  let out = poly.map((p) => [p[0], p[1]]);
+  out = clipHalf(out, (p) => p[0] >= u0, at(0, u0));
+  out = clipHalf(out, (p) => p[0] <= u1, at(0, u1));
+  out = clipHalf(out, (p) => p[1] >= v0, at(1, v0));
+  out = clipHalf(out, (p) => p[1] <= v1, at(1, v1));
+  return out;
+}
+
 const GRID = 0.5;          // шаг сетки по X/Z, м
 const LEVEL_STEP = 0.25;   // шаг по высоте, м
 const SNAP_DIST = 1.1;     // дистанция притяжения к краю соседа, м
@@ -37,7 +80,7 @@ export class Constructor {
    * @param {(id:string, opts?:object)=>object} [o.hooks] точки стыковки партии
    * @param {(self:Constructor)=>void} [o.onChange]
    */
-  constructor({ scene, camera, controls, canvas, build, captureOpts, hooks, onChange, onRectPreview }) {
+  constructor({ scene, camera, controls, canvas, build, captureOpts, hooks, onChange, onRectPreview, onPolyPreview }) {
     this.scene = scene;
     this.camera = camera;
     this.controls = controls;
@@ -47,6 +90,7 @@ export class Constructor {
     this.hooks = hooks || null;
     this.onChange = onChange || (() => {});
     this.onRectPreview = onRectPreview || null;
+    this.onPolyPreview = onPolyPreview || null;
 
     this.enabled = false;
     this.entries = [];
@@ -126,6 +170,16 @@ export class Constructor {
     this.rectPreview.visible = false;
     this.rectPreview.raycast = () => {};
     scene.add(this.rectPreview);
+    this.polyDrag = null;        // полигон пола: {points:[{x,y,z}],startY,tileW,tileD,held,cursor,ry}
+    this.pendingPolyFill = null;
+    this.polyPreview = new THREE.Mesh(
+      new THREE.BufferGeometry(),
+      new THREE.MeshBasicMaterial({ color: 0x5ad2ff, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    this.polyPreview.renderOrder = 997;
+    this.polyPreview.visible = false;
+    this.polyPreview.raycast = () => {};
+    scene.add(this.polyPreview);
     this.slideTarget = null;     // окно/дверь едет по глухой стене: {entry,offsetX,ry,socket:{x,y,z}}
     this.lastSnapKind = 'grid';  // тип фиксации последнего снапа призрака
 
@@ -288,6 +342,9 @@ export class Constructor {
     this.rectDrag = null;
     this.pendingRectFill = null;
     this.hideRectPreview();
+    this.polyDrag = null;
+    this.pendingPolyFill = null;
+    this.hidePolyPreview();
     this.chainActive = false;
     this.clearGhost();
     this.brushId = partId || null;
@@ -745,6 +802,185 @@ export class Constructor {
     this.updateGhost();
   }
 
+  hidePolyPreview() {
+    if (this.polyPreview) this.polyPreview.visible = false;
+  }
+
+  /** Точка полигона: садится на углы/линии стен (0.7м/0.35м), иначе — сетка 0.5м. */
+  snapPolygonPoint(p) {
+    let best = null;
+    let bestD = 0.7;
+    const consider = (x, z) => {
+      const d = Math.hypot(x - p.x, z - p.z);
+      if (d < bestD) { bestD = d; best = { x, z }; }
+    };
+    for (const e of this.entries) {
+      if (e.part === 'bld-wall') {
+        const size = e.localBox.getSize(new THREE.Vector3());
+        const ax = Math.cos(e.ry);
+        const az = -Math.sin(e.ry);
+        consider(e.x, e.z);
+        consider(e.x + ax * size.x, e.z + az * size.x);
+        const relx = p.x - e.x;
+        const relz = p.z - e.z;
+        const t = Math.max(0, Math.min(size.x, relx * ax + relz * az));
+        const px = e.x + ax * t;
+        const pz = e.z + az * t;
+        if (Math.hypot(px - p.x, pz - p.z) < 0.35) consider(px, pz);
+      } else {
+        for (const cx of [e.box.min.x, e.box.max.x]) {
+          for (const cz of [e.box.min.z, e.box.max.z]) consider(cx, cz);
+        }
+      }
+    }
+    if (best) return best;
+    return { x: Math.round(p.x / GRID) * GRID, z: Math.round(p.z / GRID) * GRID };
+  }
+
+  updatePolyPreview(e) {
+    const run = this.polyDrag;
+    if (!run) return;
+    const p = this.groundPoint(e);
+    if (!p) return;
+    const sp = this.snapPolygonPoint(p);
+    run.cursor = sp;
+    const last = run.points[run.points.length - 1];
+    const previewPts = Math.hypot(sp.x - last.x, sp.z - last.z) > 0.01
+      ? [...run.points, { x: sp.x, y: run.startY, z: sp.z }] : run.points;
+    if (previewPts.length >= 2) {
+      const a = previewPts[0];
+      const b = previewPts[1];
+      if (Math.hypot(b.x - a.x, b.z - a.z) > 1e-6) run.ry = Math.atan2(-(b.z - a.z), b.x - a.x);
+    }
+    if (this.ghost) {
+      this.ghost.position.set(sp.x, run.startY, sp.z);
+      this.ghost.rotation.y = run.ry || 0;
+    }
+    const first = run.points[0];
+    const closing = run.points.length >= 3 && Math.hypot(sp.x - first.x, sp.z - first.z) < 0.9;
+    this.marker.position.set(sp.x, run.startY + 0.012, sp.z);
+    this.marker.material.color.setHex(closing ? 0x7dff8a : 0x5ad2ff);
+    this.marker.visible = true;
+    if (previewPts.length >= 3) {
+      const shape = new THREE.Shape(previewPts.map((pt) => new THREE.Vector2(pt.x, pt.z)));
+      const geo = new THREE.ShapeGeometry(shape);
+      geo.rotateX(Math.PI / 2);
+      this.polyPreview.geometry.dispose();
+      this.polyPreview.geometry = geo;
+      this.polyPreview.position.y = run.startY + 0.03;
+      this.polyPreview.visible = true;
+    } else {
+      this.polyPreview.visible = false;
+    }
+    if (this.onPolyPreview) this.onPolyPreview({ count: run.points.length, closing });
+  }
+
+  /** Залить полигон плитами: сетка по первой стороне, краевые плиты обрезаны точно по контуру. */
+  async fillPolygon(run) {
+    if (this.busy) { this.pendingPolyFill = run; return; }
+    this.busy = true;
+    let placed = 0;
+    let skipped = 0;
+    let fw = 0;
+    let fd = 0;
+    try {
+      const pts = run.points;
+      const p0 = pts[0];
+      let ry = run.ry || 0;
+      if (pts.length >= 2) {
+        const dx = pts[1].x - p0.x;
+        const dz = pts[1].z - p0.z;
+        if (Math.hypot(dx, dz) > 1e-6) ry = Math.atan2(-dz, dx);
+      }
+      const ax = Math.cos(ry);
+      const az = -Math.sin(ry);
+      const vx = Math.sin(ry);
+      const vz = Math.cos(ry);
+      const uv = pts.map((pt) => {
+        const rx = pt.x - p0.x;
+        const rz = pt.z - p0.z;
+        return [rx * ax + rz * az, rx * vx + rz * vz];
+      });
+      let umin = Infinity, umax = -Infinity, vmin = Infinity, vmax = -Infinity;
+      for (const [u, v] of uv) {
+        umin = Math.min(umin, u); umax = Math.max(umax, u);
+        vmin = Math.min(vmin, v); vmax = Math.max(vmax, v);
+      }
+      fw = umax - umin;
+      fd = vmax - vmin;
+      const tileW = run.tileW || 3;
+      const tileD = run.tileD || 3;
+      const nx = Math.max(1, Math.round(fw / tileW));
+      const nz = Math.max(1, Math.round(fd / tileD));
+      const pieceW = fw / nx;
+      const pieceD = fd / nz;
+      const th = (this.brushOpts && this.brushOpts.thickness) || 0.25;
+      for (let ix = 0; ix < nx; ix++) {
+        for (let iz = 0; iz < nz; iz++) {
+          const u0 = umin + pieceW * ix;
+          const v0 = vmin + pieceD * iz;
+          const clipped = clipPolygonByRect(uv, u0, u0 + pieceW, v0, v0 + pieceD);
+          if (clipped.length < 3) continue;
+          const area = polygonArea(clipped);
+          if (area < 0.05) continue;
+          const wx0 = p0.x + ax * u0 + vx * v0;
+          const wz0 = p0.z + az * u0 + vz * v0;
+          const corners = [[u0, v0], [u0 + pieceW, v0], [u0, v0 + pieceD], [u0 + pieceW, v0 + pieceD]]
+            .map(([u, v]) => [p0.x + ax * u + vx * v, p0.z + az * u + vz * v]);
+          const box = new THREE.Box3(
+            new THREE.Vector3(Math.min(...corners.map((c) => c[0])), run.startY - th, Math.min(...corners.map((c) => c[1]))),
+            new THREE.Vector3(Math.max(...corners.map((c) => c[0])), run.startY, Math.max(...corners.map((c) => c[1]))),
+          );
+          if (this.footprintOverlaps(box)) { skipped++; continue; }
+          const opts = { ...(this.brushOpts || {}), width: pieceW, depth: pieceD };
+          if (area < pieceW * pieceD * 0.98) {
+            opts.clip = clipped.map(([u, v]) => [u - u0, v - v0]);
+          }
+          const entry = await this.addModule('bld-floor', wx0, run.startY, wz0, ry, opts);
+          if (entry) { placed++; this.chainPlaced = true; }
+        }
+      }
+    } catch (err) {
+      console.error('polygon fill', err);
+    } finally {
+      this.busy = false;
+      if (this.onPolyPreview) this.onPolyPreview({ done: true, placed, skipped, w: fw, d: fd });
+      const pf = this.pendingPolyFill;
+      this.pendingPolyFill = null;
+      if (pf) {
+        this.fillPolygon(pf);
+      } else if (this.chainPre !== null) {
+        if (this.chainPlaced) this._commit(this.chainPre);
+        this.chainPre = null;
+        this.chainPlaced = false;
+      }
+    }
+  }
+
+  /** Отменить текущий полигон (без заливки); если заливка уже идёт — дождаться и закоммитить её. */
+  async finishPolyRun() {
+    if (!this.polyDrag) return;
+    this.polyDrag = null;
+    this.hidePolyPreview();
+    this.resetGhostScale();
+    const t0 = Date.now();
+    while (this.busy && Date.now() - t0 < 3000) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    if (this.pendingPolyFill) {
+      const pf = this.pendingPolyFill;
+      this.pendingPolyFill = null;
+      await this.fillPolygon(pf);   // коммит цепочки — в finally fillPolygon
+    }
+    if (this.chainPre !== null) {
+      if (this.chainPlaced) this._commit(this.chainPre);
+      this.chainPre = null;
+      this.chainPlaced = false;
+    }
+    if (this.onPolyPreview) this.onPolyPreview(null);
+    this.updateGhost();
+  }
+
   /**
    * Конец сегмента пролёта: направление по драгу, но в пределах 20° от оси —
    * прилипает к ортогонали; длина квантуется по сетке 0.5 м; конец в радиусе
@@ -933,7 +1169,29 @@ export class Constructor {
       this.chainActive = true;
       this.updateGhost();
       const isSpan = this.brushId === 'fence' || this.brushId === 'bld-wall';
-      const isRect = this.brushId === 'bld-floor' || this.brushId === 'bld-roof';
+      const isRect = this.brushId === 'bld-roof';
+      const isPoly = this.brushId === 'bld-floor';
+      if (isPoly && this.polyDrag) {
+        // клик по точке контура: замыкание при клике по первой точке, иначе — новая вершина
+        this.updatePolyPreview(e);
+        const run = this.polyDrag;
+        const sp = run.cursor;
+        const first = run.points[0];
+        const closing = sp && run.points.length >= 3 && Math.hypot(sp.x - first.x, sp.z - first.z) < 0.9;
+        if (closing) {
+          this.polyDrag = null;
+          this.hidePolyPreview();
+          this.resetGhostScale();
+          this.fillPolygon(run);
+        } else if (sp) {
+          const last = run.points[run.points.length - 1];
+          if (Math.hypot(sp.x - last.x, sp.z - last.z) >= 0.3) {
+            run.points.push({ x: sp.x, y: run.startY, z: sp.z });
+          }
+          run.held = true;
+        }
+        return;
+      }
       if (isRect && this.rectDrag) {
         // второй клик по углу: заливаем прямоугольник; клик по старту — отмена
         this.updateRectPreview(e);
@@ -991,6 +1249,28 @@ export class Constructor {
           tileW: (this.brushOpts && this.brushOpts.width) || 3,
           tileD: (this.brushOpts && this.brushOpts.depth) || 3,
           held: true, moved: false,
+        };
+        this.clearSnapDots();
+        return;
+      }
+      if (isPoly) {
+        // пол: не ставим сразу, а начинаем контур полигона от этой точки
+        let startPt;
+        if (this.ghost) {
+          startPt = { x: this.ghost.position.x, y: this.ghost.position.y, z: this.ghost.position.z };
+        } else {
+          const p = this.groundPoint(e);
+          if (!p) { this.chainPre = null; return; }
+          startPt = { x: Math.round(p.x / GRID) * GRID, y: 0, z: Math.round(p.z / GRID) * GRID };
+        }
+        this.polyDrag = {
+          partId: 'bld-floor',
+          points: [startPt],
+          startY: startPt.y,
+          tileW: (this.brushOpts && this.brushOpts.width) || 3,
+          tileD: (this.brushOpts && this.brushOpts.depth) || 3,
+          held: true, ry: 0,
+          cursor: { x: startPt.x, z: startPt.z },
         };
         this.clearSnapDots();
         return;
@@ -1075,6 +1355,11 @@ export class Constructor {
       return;
     }
 
+    if (this.polyDrag) {
+      this.updatePolyPreview(e);
+      return;
+    }
+
     if (this.rectDrag) {
       this.updateRectPreview(e);
       return;
@@ -1094,6 +1379,34 @@ export class Constructor {
 
   async onPointerUp() {
     this.chainActive = false;
+    if (this.polyDrag && this.polyDrag.held) {
+      const run = this.polyDrag;
+      const first = run.points[0];
+      const sp = run.cursor;
+      const distStart = sp ? Math.hypot(sp.x - first.x, sp.z - first.z) : 0;
+      if (run.points.length === 1 && distStart >= 1.0) {
+        // зажатый drag от первой точки: диагональ = прямоугольник (как раньше)
+        const rectRun = {
+          partId: 'bld-floor',
+          startX: first.x, startY: first.y, startZ: first.z,
+          x0: Math.min(first.x, sp.x), x1: Math.max(first.x, sp.x),
+          z0: Math.min(first.z, sp.z), z1: Math.max(first.z, sp.z),
+          tileW: run.tileW, tileD: run.tileD,
+        };
+        rectRun.w = rectRun.x1 - rectRun.x0;
+        rectRun.d = rectRun.z1 - rectRun.z0;
+        rectRun.nx = Math.max(1, Math.round(rectRun.w / rectRun.tileW));
+        rectRun.nz = Math.max(1, Math.round(rectRun.d / rectRun.tileD));
+        rectRun.pieceW = rectRun.w / rectRun.nx;
+        rectRun.pieceD = rectRun.d / rectRun.nz;
+        this.polyDrag = null;
+        this.hidePolyPreview();
+        this.resetGhostScale();
+        await this.fillRect(rectRun);
+      } else {
+        run.held = false;   // клик по точке — ждём следующую
+      }
+    }
     if (this.rectDrag && this.rectDrag.held) {
       const run = this.rectDrag;
       if (run.moved) {
@@ -1154,8 +1467,18 @@ export class Constructor {
       return; // прочие Ctrl-комбинации не наши
     }
 
+    if (e.key === 'Enter' && this.polyDrag && this.polyDrag.points.length >= 3) {
+      e.preventDefault();
+      const run = this.polyDrag;
+      this.polyDrag = null;
+      this.hidePolyPreview();
+      this.resetGhostScale();
+      this.fillPolygon(run);
+      return;
+    }
     if (e.key === 'Escape') {
       this.chainActive = false;
+      if (this.polyDrag) { this.finishPolyRun(); return; }
       if (this.rectDrag) { this.finishRectRun(); return; }
       if (this.spanRun) { this.finishSpanRun(); return; }   // закрыть линию, кисть не снимать
       this.chainPre = null;

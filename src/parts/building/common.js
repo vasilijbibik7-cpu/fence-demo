@@ -213,20 +213,32 @@ export function floorSlab(p, materials, { tile = 2, metalTile = 1 } = {}) {
   const metal = materials.metal || materials.frame;
 
   const w = p.width, d = p.depth, th = p.thickness ?? 0.25;
-  add(g, slab(w, th, d, surf, tile), 'Slab', w / 2, -th / 2, d / 2);
+  // clip: плита обрезана по контуру комнаты (полигонная заливка пола) — без парапета и балок
+  const clipped = Array.isArray(p.clip) && p.clip.length >= 3;
+  if (clipped) {
+    const shape = new THREE.Shape(p.clip.map(([x, z]) => new THREE.Vector2(x, z)));
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: th, bevelEnabled: false });
+    geo.rotateX(Math.PI / 2);   // верх плиты в y=0, тело вниз на th — как обычная плита
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tile, uv.getY(i) / tile);
+    const m = new THREE.Mesh(geo, surf);
+    g.add(m);
+  } else {
+    add(g, slab(w, th, d, surf, tile), 'Slab', w / 2, -th / 2, d / 2);
+  }
 
-  if (p.edge === 'parapet') {
+  if (!clipped && p.edge === 'parapet') {
     const ph = p.parapet ?? 0.9;
     add(g, slab(w, ph, 0.12, surf, tile), 'Parapet_F', w / 2, ph / 2, 0.06);
     add(g, slab(w, ph, 0.12, surf, tile), 'Parapet_B', w / 2, ph / 2, d - 0.06);
     add(g, slab(0.12, ph, d, surf, tile), 'Parapet_L', 0.06, ph / 2, d / 2);
     add(g, slab(0.12, ph, d, surf, tile), 'Parapet_R', w - 0.06, ph / 2, d / 2);
-  } else if (p.edge === 'grate') {
+  } else if (!clipped && p.edge === 'grate') {
     add(g, slab(w, 0.06, 0.08, metal, metalTile), 'Edge_F', w / 2, 0.03, 0.04);
     add(g, slab(w, 0.06, 0.08, metal, metalTile), 'Edge_B', w / 2, 0.03, d - 0.04);
   }
 
-  if (p.beams !== false) {
+  if (!clipped && p.beams !== false) {
     const n = Math.max(1, Math.round(p.beams ?? 3));
     for (let i = 0; i < n; i++) {
       const x = (w * (i + 0.5)) / n;
