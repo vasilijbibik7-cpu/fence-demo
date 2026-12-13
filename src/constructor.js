@@ -112,6 +112,7 @@ export class Constructor {
     scene.add(this.snapDots);
     this.chainPre = null;        // снапшот перед цепочкой протяжки (один undo на всю цепочку)
     this.chainPlaced = false;
+    this.chainActive = false;    // цепочка живёт только внутри одного canvas-pointerdown…pointerup
     this.spanRun = null;         // линия пролёта (забор/стена): {partId,points,held,moved,...}
     this.pendingSpanCommit = null;
     this.slideTarget = null;     // окно/дверь едет по глухой стене: {entry,offsetX,ry,socket:{x,y,z}}
@@ -273,6 +274,7 @@ export class Constructor {
     const token = this.brushToken;
     this.spanRun = null;
     this.pendingSpanCommit = null;
+    this.chainActive = false;
     this.clearGhost();
     this.brushId = partId || null;
     if (!partId) { this.notify(); return; }
@@ -610,6 +612,9 @@ export class Constructor {
 
   /** Протяжка: пока зажата ЛКМ и призрак ушёл на свободное место — ставим следующий модуль цепочки. */
   tryChainPlace() {
+    // только после canvas-pointerdown (не при drag из трея) и никогда для пролётных партий:
+    // забор/стена растягиваются линией, а не клонируются цепочкой
+    if (!this.chainActive || this.brushId === 'fence' || this.brushId === 'bld-wall') return;
     if (!this.ghost || !this.brushId || this.busy) return;
     const box = this.boxAt(this.ghostLocalBox,
       this.ghost.position.x, this.ghost.position.y, this.ghost.position.z, this.ghost.rotation.y);
@@ -806,6 +811,7 @@ export class Constructor {
     this.lastPointer = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey };
 
     if (this.brushId) {
+      this.chainActive = true;
       this.updateGhost();
       const isSpan = this.brushId === 'fence' || this.brushId === 'bld-wall';
       if (isSpan && this.spanRun) {
@@ -925,6 +931,7 @@ export class Constructor {
   }
 
   async onPointerUp() {
+    this.chainActive = false;
     if (this.spanRun && this.spanRun.held) {
       const run = this.spanRun;
       if (run.moved) {
@@ -975,6 +982,7 @@ export class Constructor {
     }
 
     if (e.key === 'Escape') {
+      this.chainActive = false;
       if (this.spanRun) { this.finishSpanRun(); return; }   // закрыть линию, кисть не снимать
       this.chainPre = null;
       this.chainPlaced = false;
