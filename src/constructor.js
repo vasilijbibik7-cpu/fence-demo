@@ -166,6 +166,21 @@ export class Constructor {
       this.snapDotPool.push(dot);
     }
     scene.add(this.snapDots);
+
+    // орбиты захвата торцов: плоские кольца радиусом 0.9м у концов стен/столбов забора
+    this.orbitPool = [];
+    const orbitGeo = new THREE.RingGeometry(0.78, 0.9, 40).rotateX(-Math.PI / 2);
+    for (let i = 0; i < 24; i++) {
+      const ring = new THREE.Mesh(orbitGeo, new THREE.MeshBasicMaterial({
+        color: 0x5ad2ff, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide,
+      }));
+      ring.renderOrder = 996;
+      ring.visible = false;
+      ring.raycast = () => {};
+      scene.add(ring);
+      this.orbitPool.push(ring);
+    }
+    this.endpointSnap = null;    // точка, в которую сейчас притянут призрак (для подсветки орбиты)
     this.chainPre = null;        // снапшот перед цепочкой протяжки (один undo на всю цепочку)
     this.chainPlaced = false;
     this.chainActive = false;    // цепочка живёт только внутри одного canvas-pointerdown…pointerup
@@ -340,6 +355,8 @@ export class Constructor {
 
   clearGhost() {
     this.slideTarget = null;
+    this.endpointSnap = null;
+    if (this.orbitPool) for (const m of this.orbitPool) m.visible = false;
     this.clearSnapDots();
     if (!this.ghost) return;
     this.scene.remove(this.ghost);
@@ -397,9 +414,11 @@ export class Constructor {
     }
     // цвет кольца = тип фиксации: проём — зелёный, сосед/верх — синий/янтарь, сетка — приглушён
     this.marker.material.color.setHex(this.lastSnapKind === 'opening' ? 0x7dff8a
-      : this.lastSnapKind === 'neighbor' ? 0x5ad2ff
-        : this.lastSnapKind === 'top' ? 0xffd08a : 0x6f8fa8);
+      : this.lastSnapKind === 'endpoint' ? 0xff9f43
+        : this.lastSnapKind === 'neighbor' ? 0x5ad2ff
+          : this.lastSnapKind === 'top' ? 0xffd08a : 0x6f8fa8);
     this.updateSnapDots(this.ghost, this.ghost.rotation.y, this.brushId, this.brushOpts, null);
+    this.updateOrbitRings(this.ghost.position, this.brushId);
   }
 
   /* ---------------------------------------------------------- привязка -- */
@@ -409,10 +428,34 @@ export class Constructor {
    * Края: двигаемый AABB стыкуется с AABB соседей по X и Z.
    * Высота: к верхней плоскости соседа, если рядом.
    */
+  /**
+   * Магнетизм торцов: ближайшая точка захвата (торец стены/столб) в радиусе 0.9 м
+   * от старта призрака или от его дальнего конца — позиция origin под эту точку.
+   */
+  findEndpointSnap(localBox, rawX, rawZ, ry, partId, exclude) {
+    if (partId !== 'fence' && partId !== 'bld-wall') return null;
+    const size = localBox.getSize(new THREE.Vector3());
+    const ax = Math.cos(ry);
+    const az = -Math.sin(ry);
+    let best = null;
+    let bestD = 0.9;
+    for (const p of this.snapPointsAll()) {
+      if (exclude && p.entry === exclude) continue;
+      const dOrigin = Math.hypot(rawX - p.x, rawZ - p.z);
+      if (dOrigin < bestD) { bestD = dOrigin; best = { x: p.x, z: p.z, px: p.x, pz: p.z }; }
+      const cx = p.x - ax * size.x;
+      const cz = p.z - az * size.x;
+      const dEnd = Math.hypot(rawX - cx, rawZ - cz);
+      if (dEnd < bestD) { bestD = dEnd; best = { x: cx, z: cz, px: p.x, pz: p.z }; }
+    }
+    return best;
+  }
+
   snap(obj, localBox, rawX, rawZ, rawY, ry, { exclude = null, snapY = false, partId = null, partOpts = null, free = false } = {}) {
     // Alt — свободное размещение без сетки и стыков
     if (free) {
       const y = Math.max(0, rawY);
+      this.endpointSnap = null;
       obj.position.set(rawX, y, rawZ);
       return { x: rawX, y, z: rawZ, kind: 'free' };
     }
@@ -489,9 +532,19 @@ export class Constructor {
 
     // окно/дверь притягиваются точно в проём (имеет приоритет над сеткой)
     let kind = by !== null ? 'top' : (bx !== null || bz !== null ? 'neighbor' : 'grid');
+    this.endpointSnap = null;
     if (partId && this.snapToOpening(obj, x, y, z, ry, partId, partOpts, exclude)) {
       x = obj.position.x; y = obj.position.y; z = obj.position.z;
       kind = 'opening';
+    } else if (partId) {
+      // магнетизм торцов: старт или дальний конец призрака садится точно в точку захвата
+      const ep = this.findEndpointSnap(localBox, rawX, rawZ, ry, partId, exclude);
+      if (ep) {
+        x = ep.x; z = ep.z;
+        obj.position.set(x, y, z);
+        kind = 'endpoint';
+        this.endpointSnap = { x: ep.px, z: ep.pz };
+      }
     }
 
     return { x, y, z, kind };
@@ -556,6 +609,8 @@ export class Constructor {
     this.hideRectPreview();
     this.hidePolyPreview();
     this.clearSnapDots();
+    if (this.orbitPool) for (const m of this.orbitPool) m.visible = false;
+    this.endpointSnap = null;
     this.marker.visible = false;
     this.resetGhostScale();
     if (this.onRectPreview) this.onRectPreview(null);
@@ -1324,6 +1379,7 @@ export class Constructor {
     const dx = p.x - from.x;
     const dz = p.z - from.z;
     const dist = Math.hypot(dx, dz);
+    this.endpointSnap = null;
     if (dist < 1e-6) return { x: from.x, z: from.z, ry: 0, len: 0 };
     let ry = Math.atan2(-dz, dx);
     const axes = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
@@ -1341,22 +1397,29 @@ export class Constructor {
     let len = Math.max(0, proj);
     let x = from.x + ax * len;
     let z = from.z + az * len;
-    // точная посадка в существующую точку фиксации (столб забора / торец стены)
+    // точная посадка в существующую точку фиксации (столб забора / торец стены), радиус захвата 0.9 м
     for (const sp of this.spanSnapPoints(partId)) {
-      if (Math.hypot(sp.x - x, sp.z - z) < 0.7) {
+      if (Math.hypot(sp.x - x, sp.z - z) < 0.9) {
         x = sp.x; z = sp.z;
         len = Math.hypot(x - from.x, z - from.z);
         if (len > 1e-6) ry = Math.atan2(-(z - from.z), x - from.x);
+        this.endpointSnap = { x, z };
         break;
       }
     }
     return { x, z, ry, len };
   }
 
-  spanSnapPoints(partId) {
+  /** Все точки захвата: торцы стен и столбы заборов (с привязкой к записи). */
+  snapPointsAll() {
     const pts = [];
     for (const e of this.entries) {
-      if (partId === 'fence' && e.part === 'fence' && this.hooks) {
+      if (e.part === 'bld-wall') {
+        const size = e.localBox.getSize(new THREE.Vector3());
+        const ax = Math.cos(e.ry);
+        const az = -Math.sin(e.ry);
+        pts.push({ x: e.x, y: e.y, z: e.z, entry: e }, { x: e.x + ax * size.x, y: e.y, z: e.z + az * size.x, entry: e });
+      } else if (e.part === 'fence' && this.hooks) {
         const theirs = this.hooks(e.part, e.opts);
         if (!theirs) continue;
         const em = new THREE.Matrix4().makeRotationY(e.ry);
@@ -1364,16 +1427,35 @@ export class Constructor {
         for (const s of theirs.sockets) {
           if (s.kind !== 'post') continue;
           const w = new THREE.Vector3(s.x, s.y, s.z).applyMatrix4(em);
-          pts.push({ x: w.x, z: w.z });
+          pts.push({ x: w.x, y: w.y, z: w.z, entry: e });
         }
-      } else if (partId === 'bld-wall' && e.part === 'bld-wall') {
-        const size = e.localBox.getSize(new THREE.Vector3());
-        const ax = Math.cos(e.ry);
-        const az = -Math.sin(e.ry);
-        pts.push({ x: e.x, z: e.z }, { x: e.x + ax * size.x, z: e.z + az * size.x });
       }
     }
     return pts;
+  }
+
+  spanSnapPoints(partId) {
+    return this.snapPointsAll();
+  }
+
+  /** Орбиты захвата вокруг ближайших точек: зелёная там, куда сейчас притянут призрак. */
+  updateOrbitRings(focusPos, partId) {
+    let idx = 0;
+    const hideRest = () => { for (; idx < this.orbitPool.length; idx++) this.orbitPool[idx].visible = false; };
+    if (!focusPos || (partId !== 'fence' && partId !== 'bld-wall')) { hideRest(); return; }
+    const near = this.snapPointsAll()
+      .filter((p) => Math.hypot(p.x - focusPos.x, p.z - focusPos.z) < 6)
+      .sort((a, b) => (Math.hypot(a.x - focusPos.x, a.z - focusPos.z) - Math.hypot(b.x - focusPos.x, b.z - focusPos.z)));
+    for (const p of near.slice(0, this.orbitPool.length)) {
+      const hot = this.endpointSnap && Math.hypot(p.x - this.endpointSnap.x, p.z - this.endpointSnap.z) < 0.01;
+      const ring = this.orbitPool[idx++];
+      ring.position.set(p.x, (p.y || 0) + 0.02, p.z);
+      ring.material.color.setHex(hot ? 0x7dff8a : 0x5ad2ff);
+      ring.material.opacity = hot ? 0.9 : 0.28;
+      ring.scale.setScalar(hot ? 1.25 : 1);
+      ring.visible = true;
+    }
+    hideRest();
   }
 
   /**
@@ -1395,8 +1477,9 @@ export class Constructor {
     this.ghost.position.set(from.x, from.y, from.z);
     this.ghost.scale.x = Math.max(s.len, GRID) / run.baseSpan;
     this.marker.position.set(s.x, from.y + 0.012, s.z);
-    this.marker.material.color.setHex(run.moved ? 0x7dff8a : 0x6f8fa8);
+    this.marker.material.color.setHex(this.endpointSnap ? 0xff9f43 : (run.moved ? 0x7dff8a : 0x6f8fa8));
     this.marker.visible = true;
+    this.updateOrbitRings(this.ghost.position, run.partId);
   }
 
   /**
@@ -1716,6 +1799,7 @@ export class Constructor {
       this.box.copy(entry.box);
       this.helper.updateMatrixWorld(true);
       this.updateSnapDots(entry.group, entry.ry, entry.part, entry.opts, entry);
+      this.updateOrbitRings(entry.group.position, entry.part);
       this.notify();
       return;
     }
