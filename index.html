@@ -113,6 +113,49 @@
   .mat-meta { font-size:10px; color:#5f7280; margin-top:2px; }
   .mat-reset { flex:0 0 auto; padding:5px 7px; margin-top:14px; }
   .mat-row select { margin-top:4px; }
+  .panel.mode-build #catalog-section { display:none; }
+  #tray { position:fixed; left:316px; right:12px; bottom:12px; z-index:10;
+    color:#dfe6ec; background:rgba(18,23,29,.93); border:1px solid #3a4650; border-radius:12px;
+    box-shadow:0 10px 40px rgba(0,0,0,.55); padding:8px 10px 10px; }
+  #tray.left-collapsed { left:12px; }
+  #tray[hidden] { display:none; }
+  .tray-cats { display:flex; gap:5px; flex-wrap:wrap; padding-bottom:7px; }
+  .tray-cat { flex:0 0 auto; padding:5px 9px; font-size:11px; border-radius:999px; }
+  .tray-cat.on { color:#06212f; font-weight:600; background:linear-gradient(180deg,#8fd0ff,#4b9ede); border-color:#4b9ede; }
+  .tray-cat .cnt { opacity:.65; font-size:10px; }
+  .tray-main { display:flex; gap:10px; align-items:stretch; }
+  .tray-items { flex:1 1 auto; min-width:0; display:flex; gap:8px; overflow-x:auto; overflow-y:hidden;
+    padding:2px; scrollbar-width:thin; min-height:96px; }
+  .tray-tile { flex:0 0 108px; position:relative; display:flex; flex-direction:column; padding:0; overflow:hidden;
+    touch-action:none; user-select:none; -webkit-user-select:none; }
+  .tray-tile.on { border-color:#8fd0ff; box-shadow:0 0 0 1px #8fd0ff, 0 0 14px rgba(75,158,222,.5); }
+  .tray-thumb-wrap { position:relative; height:58px; background:#0d1116; }
+  .tray-thumb-wrap .ph { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:24px; }
+  .tray-thumb { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .tray-thumb[src=""] { display:none; }
+  .tray-name { display:block; height:27px; padding:4px 6px 0; font-size:10.5px; line-height:1.25; color:#e6eef4;
+    overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .tray-tile.on .tray-name { color:#9fd3ff; }
+  .tray-star { position:absolute; top:2px; right:2px; z-index:2; padding:2px 6px; font-size:12px;
+    background:rgba(10,14,18,.75); border-radius:6px; color:#8a99a5; }
+  .tray-star.fav { color:#ffd08a; }
+  .tray-empty { display:flex; align-items:center; color:#6f8090; font-size:11px; padding:0 8px; }
+  .tray-side { flex:0 0 150px; display:flex; flex-direction:column; gap:6px; }
+  .tray-cam { display:flex; gap:5px; }
+  .tray-cam button { flex:1; padding:6px 4px; font-size:11px; }
+  .tray-selected { font-size:10.5px; color:#8fd0ff; line-height:1.4; }
+  .tray-selected .dim { color:#5f7280; }
+  #drag-preview { position:fixed; z-index:50; pointer-events:none; display:flex; align-items:center; gap:6px;
+    padding:5px 9px 5px 5px; background:rgba(15,20,25,.92); border:1px solid #5aa9e6; border-radius:9px;
+    color:#dfe6ec; font-size:11px; transform:translate(-50%,-130%); box-shadow:0 8px 24px rgba(0,0,0,.5); }
+  #drag-preview[hidden] { display:none; }
+  #drag-preview img { width:40px; height:30px; object-fit:cover; border-radius:5px; background:#0d1116; }
+  body.build-mode #hint { bottom:226px; }
+  @media (max-width:900px) {
+    #tray { left:12px; }
+    .tray-side { display:none; }
+    body.build-mode #hint { bottom:226px; }
+  }
   #build-block .btns { grid-template-columns:1fr 1fr; }
   #build-block .btns .wide { grid-column:1 / -1; }
   #build-stats { color:#8fd0ff; }
@@ -134,7 +177,7 @@
   #hud b { color:#ffd08a; }
   #hint { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); z-index:10;
     color:#aebcc7; font-size:12px; background:rgba(18,23,29,.75); border:1px solid #333f49;
-    border-radius:9px; padding:7px 14px; transition:opacity .6s ease; }
+    border-radius:9px; padding:7px 14px; transition:opacity .6s ease; pointer-events:none; }
   #hint.faded { opacity:.22; }
   #hint.faded:hover { opacity:1; }
   kbd { background:#00000066; border:1px solid #5b6b78; border-radius:4px; padding:1px 6px; font-size:11px; }
@@ -172,11 +215,13 @@
     <button id="mode-build" title="Расстановка модулей мышью">Конструктор</button>
   </div>
 
+  <div id="catalog-section">
   <h2>Каталог</h2>
   <input type="text" id="catalog-filter" class="search" placeholder="поиск модуля…" autocomplete="off"
     aria-label="Поиск модуля в каталоге">
   <div class="search-meta"><span id="catalog-count" aria-live="polite"></span><button type="button" id="catalog-clear" class="search-clear" hidden>✕ сброс</button></div>
   <div id="catalog-list" class="catalog-list" role="listbox" aria-label="Каталог модулей"></div>
+  </div>
 
   <div id="view-block">
   <div class="btns" style="margin-top:8px">
@@ -308,6 +353,23 @@
   </div>
 </div>
 
+<div id="tray" hidden aria-label="Панель модулей конструктора">
+  <div class="tray-cats" id="tray-cats" role="tablist" aria-label="Категории модулей"></div>
+  <div class="tray-main">
+    <div class="tray-items" id="tray-items" role="listbox" aria-label="Модули категории"></div>
+    <div class="tray-side">
+      <input type="text" id="tray-filter" class="search" placeholder="поиск…" autocomplete="off"
+        aria-label="Поиск в текущей категории трея" style="margin-bottom:0">
+      <div class="tray-cam">
+        <button type="button" id="cam-top" title="Вид сверху (T)">⬒ Сверху</button>
+        <button type="button" id="cam-iso" title="Изометрия / вся сцена">◇ Изометрия</button>
+      </div>
+      <div class="tray-selected" id="tray-selected"><span class="dim">выберите модуль ниже</span></div>
+    </div>
+  </div>
+</div>
+<div id="drag-preview" hidden><img alt="" draggable="false"><span></span></div>
+
 <div id="hud">
   <div id="stat">—</div>
   <div style="color:#6f8090;font-size:11px">PBR-текстуры: ambientCG (CC0)</div>
@@ -323,7 +385,10 @@
 <script>
 // Ловушка ошибок — показывает причину прямо на экране.
 window.addEventListener('error', function (e) {
-  var d = 'msg=' + (e.message || '(пусто)');
+  if (!e.message) return;   // ресурсные 404 (опциональные карты текстур) — не ошибки запуска
+  var bootEl = document.getElementById('boot');
+  if (bootEl && bootEl.style.display === 'none') { console.error(e.error || e.message); return; }  // уже запущено — не брикаем UI
+  var d = 'msg=' + e.message;
   d += ' | file=' + (e.filename || '(нет)') + ':' + (e.lineno || '?');
   if (e.error && e.error.stack) d += ' | stack=' + String(e.error.stack).slice(0, 400);
   var b = document.getElementById('boot');

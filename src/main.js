@@ -670,7 +670,8 @@ function updateBuildList() {
     el.appendChild(row);
   }
 }
-const BUILD_HINT = '<kbd>ЛКМ</kbd> поставить / тащить · <kbd>Q</kbd><kbd>E</kbd> поворот · '
+const BUILD_HINT = '<kbd>ЛКМ</kbd> поставить / тащить · плитку из трея можно тянуть на поле · '
+  + '<kbd>WASD</kbd> панорама · <kbd>T</kbd> вид сверху · <kbd>Q</kbd><kbd>E</kbd> поворот · '
   + '<kbd>Ctrl</kbd>+<kbd>D</kbd> дубль · <kbd>Ctrl</kbd>+<kbd>Z</kbd> отмена · '
   + '<kbd>F</kbd> фокус · <kbd>Alt</kbd> без привязки · '
   + '<kbd>Delete</kbd> удалить · <kbd>Esc</kbd> отмена · <kbd>ПКМ</kbd> камера';
@@ -698,6 +699,9 @@ function setMode(mode) {
   $('mode-view').classList.toggle('on', !build);
   $('mode-build').classList.toggle('on', build);
   $('panel')?.classList.toggle('mode-build', build);   // каталог ниже в конструкторе
+  document.body.classList.toggle('build-mode', build);
+  if ($('tray')) $('tray').hidden = !build;
+  if (build) renderTray();
   $('mode-note').hidden = !build;
   $('hint').innerHTML = build ? BUILD_HINT : VIEW_HINT;
   pokeHint();
@@ -1029,6 +1033,7 @@ function toggleFavorite(id) {
   else catalogPrefs.favorites.unshift(id);
   saveCatalogPrefs();
   renderCatalog();
+  if (state.mode === 'build') renderTray();
   document.querySelector(`button[data-star="${id}"]`)?.focus({ preventScroll: true });
 }
 
@@ -1131,6 +1136,7 @@ function selectPart(id) {
   state.part = id;
   markRecent(id);
   renderCatalog();
+  if (state.mode === 'build') renderTray();
   if (state.mode === 'build') {
     pickBrush(id);
   } else {
@@ -1140,6 +1146,349 @@ function selectPart(id) {
   }
   schedulePersist();
 }
+
+/* ------------------------------------------- трей конструктора (игра) -- */
+
+// Игровые категории трея поверх групп реестра (id = имя группы PARTS).
+const GAME_CATS = [
+  { id: 'fav', icon: '★', label: 'Избранное' },
+  { id: 'recent', icon: '◷', label: 'Недавние' },
+  { id: 'Ограждение', icon: '🚧', label: 'Заборы и ворота' },
+  { id: 'Улица', icon: '🛣️', label: 'Дороги и улица' },
+  { id: 'Каркас здания', icon: '🏗️', label: 'Каркас' },
+  { id: 'Стойки и опоры', icon: '🔩', label: 'Опоры' },
+  { id: 'Доступ и лестницы', icon: '🪜', label: 'Лестницы' },
+  { id: 'Мебель', icon: '🪑', label: 'Мебель' },
+  { id: 'Квартиры · интерьеры', icon: '🏠', label: 'Интерьеры' },
+  { id: 'Навесы и укрытия', icon: '⛺', label: 'Навесы' },
+  { id: 'Обшивка и панели', icon: '🧱', label: 'Фасады' },
+  { id: 'Здания · киберпанк', icon: '🌃', label: 'Киберпанк' },
+  { id: 'Здания · высотки', icon: '🏙️', label: 'Высотки' },
+  { id: 'Инженерия', icon: '🔧', label: 'Инженерия' },
+];
+let trayCat = null;              // категория трея; null — выбрать по умолчанию при первом рендере
+let trayFilterText = '';
+
+function trayPartsForCat(id) {
+  const byId = (pid) => PARTS.find((p) => p.id === pid);
+  if (id === 'fav') return catalogPrefs.favorites.map(byId).filter(Boolean);
+  if (id === 'recent') return catalogPrefs.recent.map(byId).filter(Boolean);
+  return PARTS.filter((p) => p.group === id);
+}
+
+function renderTrayCats() {
+  const box = $('tray-cats');
+  if (!box) return;
+  if (!trayCat) {
+    trayCat = catalogPrefs.favorites.length ? 'fav'
+      : catalogPrefs.recent.length ? 'recent' : 'Ограждение';
+  }
+  box.innerHTML = '';
+  for (const cat of GAME_CATS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tray-cat' + (cat.id === trayCat ? ' on' : '');
+    btn.dataset.cat = cat.id;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', cat.id === trayCat ? 'true' : 'false');
+    const cnt = document.createElement('span');
+    cnt.className = 'cnt';
+    cnt.textContent = ' ' + trayPartsForCat(cat.id).length;
+    btn.append(document.createTextNode(`${cat.icon} ${cat.label}`), cnt);
+    btn.addEventListener('click', () => {
+      trayCat = cat.id;
+      renderTrayCats();
+      renderTrayItems();
+    });
+    box.appendChild(btn);
+  }
+}
+
+function updateTraySelected() {
+  const el = $('tray-selected');
+  if (!el) return;
+  const part = partById(state.part);
+  el.textContent = '';
+  const name = document.createElement('span');
+  name.textContent = part.label;
+  const dim = document.createElement('span');
+  dim.className = 'dim';
+  dim.textContent = ` · ${part.id} — клик или тяните на поле`;
+  el.append(name, dim);
+}
+
+function renderTrayItems() {
+  const box = $('tray-items');
+  if (!box) return;
+  if (!trayCat) renderTrayCats();
+  const q = trayFilterText.trim().toLowerCase();
+  const parts = trayPartsForCat(trayCat)
+    .filter((p) => !q || `${p.label} ${p.id}`.toLowerCase().includes(q));
+  box.innerHTML = '';
+  if (!parts.length) {
+    const empty = document.createElement('div');
+    empty.className = 'tray-empty';
+    empty.textContent = q ? 'ничего не найдено'
+      : trayCat === 'fav' ? 'пусто — нажмите ★ на любой плитке'
+        : trayCat === 'recent' ? 'пусто — выберите модуль в каталоге'
+          : 'в категории пока пусто';
+    box.appendChild(empty);
+    updateTraySelected();
+    return;
+  }
+  for (const p of parts) {
+    const tile = document.createElement('div');
+    tile.className = 'tray-tile' + (p.id === state.part ? ' on' : '');
+    tile.dataset.part = p.id;
+    tile.setAttribute('role', 'option');
+    tile.setAttribute('aria-selected', p.id === state.part ? 'true' : 'false');
+    tile.tabIndex = 0;
+    tile.title = `${p.label} (${p.id}) — клик: взять, перетащить на поле: поставить`;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'tray-thumb-wrap';
+    const ph = document.createElement('span');
+    ph.className = 'ph';
+    ph.textContent = '🧱';
+    ph.setAttribute('aria-hidden', 'true');
+    const img = document.createElement('img');
+    img.className = 'tray-thumb';
+    img.alt = '';
+    img.draggable = false;
+    if (partThumbCache.has(p.id)) img.src = partThumbCache.get(p.id);
+    wrap.append(ph, img);
+
+    const name = document.createElement('span');
+    name.className = 'tray-name';
+    name.textContent = p.label;
+
+    const fav = catalogPrefs.favorites.includes(p.id);
+    const star = document.createElement('button');
+    star.type = 'button';
+    star.className = 'tray-star' + (fav ? ' fav' : '');
+    star.dataset.star = p.id;
+    star.textContent = fav ? '★' : '☆';
+    star.title = fav ? 'Убрать из избранного' : 'В избранное';
+    star.setAttribute('aria-label', `${star.title}: ${p.label}`);
+    star.addEventListener('pointerdown', (e) => e.stopPropagation());
+    star.addEventListener('click', (e) => { e.stopPropagation(); toggleFavorite(p.id); });
+
+    tile.append(wrap, name, star);
+    tile.addEventListener('click', () => { if (!justDraggedAt || Date.now() - justDraggedAt > 50) selectPart(p.id); });
+    tile.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectPart(p.id); }
+    });
+    tile.addEventListener('pointerdown', (e) => onTilePointerDown(e, p.id));
+    box.appendChild(tile);
+  }
+  updateTraySelected();
+  generateThumbsFor(parts);
+}
+
+function renderTray() {
+  renderTrayCats();
+  renderTrayItems();
+  updateTraySelected();
+}
+
+/* ------------------------------------- миниатюры партий для трея -- */
+
+const partThumbCache = new Map();
+let partThumbToken = 0;
+let thumbRT = null;
+
+/**
+ * Снимок партии в RenderTarget главным рендерером (без вспышек на экране):
+ * группа временно ставится далеко от сцены, рендерится отдельной камерой.
+ */
+async function generatePartThumb(partId) {
+  if (partThumbCache.has(partId)) return partThumbCache.get(partId);
+  const group = await buildModule(partId, null);
+  group.traverse((o) => { if (o.isMesh && o.name === 'Ceiling') o.visible = false; });
+  group.position.set(1200, 0, 0);
+  scene.add(group);
+  try {
+    const box3 = new THREE.Box3().setFromObject(group);
+    const center = box3.getCenter(new THREE.Vector3());
+    const sphere = box3.getBoundingSphere(new THREE.Sphere());
+    const cam = new THREE.PerspectiveCamera(35, 4 / 3, 0.1, 4000);
+    const fov = THREE.MathUtils.degToRad(cam.fov / 2);
+    const dist = Math.max(sphere.radius / Math.sin(fov) * 1.12, 3);
+    const dir = new THREE.Vector3(0.75, 0.6, 1).normalize();
+    cam.position.copy(center).addScaledVector(dir, dist);
+    cam.lookAt(center);
+    if (!thumbRT) thumbRT = new THREE.WebGLRenderTarget(320, 240);
+    const fog = scene.fog;
+    const bg = scene.background;
+    scene.fog = null;
+    scene.background = new THREE.Color(0x93a7b8);   // светлый «студийный» фон: тёмный металл читается
+    renderer.setRenderTarget(thumbRT);
+    renderer.render(scene, cam);
+    const W = 320, H = 240;
+    const buf = new Uint8Array(W * H * 4);
+    renderer.readRenderTargetPixels(thumbRT, 0, 0, W, H, buf);
+    renderer.setRenderTarget(null);
+    scene.fog = fog;
+    scene.background = bg;
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const cx = cv.getContext('2d');
+    const imgData = cx.createImageData(W, H);
+    for (let y = 0; y < H; y++) {
+      imgData.data.set(buf.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
+    }
+    cx.putImageData(imgData, 0, 0);
+    const url = cv.toDataURL('image/png');
+    partThumbCache.set(partId, url);
+    return url;
+  } finally {
+    renderer.setRenderTarget(null);
+    scene.remove(group);
+    disposeGroup(group);
+  }
+}
+
+async function generateThumbsFor(parts) {
+  const token = ++partThumbToken;
+  for (const p of parts) {
+    if (token !== partThumbToken) return;
+    if (partThumbCache.has(p.id)) continue;
+    try { await generatePartThumb(p.id); }
+    catch (e) { console.error('thumb', p.id, e); continue; }
+    if (token !== partThumbToken) return;
+    const img = document.querySelector(`#tray-items .tray-tile[data-part="${p.id}"] .tray-thumb`);
+    if (img) img.src = partThumbCache.get(p.id);
+    await new Promise((r) => setTimeout(r, 0));   // дать браузеру отрисоваться между тяжёлыми партиями
+  }
+}
+
+/* ------------------------------- перетаскивание плитки на поле -- */
+
+let trayDrag = null;
+let justDraggedAt = 0;
+
+function positionDragPreview(ev, partId) {
+  const prev = $('drag-preview');
+  if (!prev) return;
+  prev.hidden = false;
+  prev.style.left = ev.clientX + 'px';
+  prev.style.top = ev.clientY + 'px';
+  const part = partById(partId);
+  prev.querySelector('span').textContent = part.label;
+  const img = prev.querySelector('img');
+  const url = partThumbCache.get(partId);
+  if (url && img.getAttribute('src') !== url) img.src = url;
+}
+
+function onTilePointerDown(e, partId) {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.target.closest && e.target.closest('.tray-star')) return;
+  trayDrag = { partId, x0: e.clientX, y0: e.clientY, dragging: false };
+
+  const move = (ev) => {
+    if (!trayDrag) return;
+    if (!trayDrag.dragging) {
+      if (Math.hypot(ev.clientX - trayDrag.x0, ev.clientY - trayDrag.y0) <= 7) return;
+      trayDrag.dragging = true;
+      if (state.part !== partId) selectPart(partId);   // клик-семантика + старт кисти
+      else pickBrush(partId);
+    }
+    positionDragPreview(ev, partId);
+    const prev = $('drag-preview');
+    if (prev) prev.hidden = ev.target === $('c');      // над полем виден живой призрак
+  };
+
+  const up = async (ev) => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    const wasDrag = trayDrag && trayDrag.dragging;
+    trayDrag = null;
+    const prev = $('drag-preview');
+    if (prev) prev.hidden = true;
+    if (!wasDrag) return;
+    justDraggedAt = Date.now();
+    const el = document.elementFromPoint(ev.clientX, ev.clientY);
+    if (el === $('c')) {
+      // Штатная постановка без синтетического pointerdown: он долбит OrbitControls
+      // (setPointerCapture без активного указателя). Делаем как onPointerDown канваса:
+      await constructor.setBrush(partId);
+      constructor.lastPointer = { clientX: ev.clientX, clientY: ev.clientY, altKey: false };
+      constructor.updateGhost();
+      await constructor.place();
+    } else {
+      constructor.setBrush(null);           // отпустили не над полем — отмена драга
+    }
+  };
+
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+}
+
+/* ----------------------------------- камера: пресеты и WASD-панорама -- */
+
+function setCameraView(kind) {
+  if (kind === 'fit') {
+    if (state.mode === 'build') constructor.fit();
+    else { state.fitOnNext = true; rebuild(); }
+    return;
+  }
+  const bounds = state.mode === 'build'
+    ? constructor.bounds()
+    : (current ? new THREE.Box3().setFromObject(current) : null);
+  if (!bounds || bounds.isEmpty()) return;
+  const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+  const halfFovV = THREE.MathUtils.degToRad(camera.fov / 2);
+  const halfFovH = Math.atan(Math.tan(halfFovV) * camera.aspect);
+  const dist = Math.max(
+    sphere.radius / Math.sin(halfFovV),
+    sphere.radius / Math.sin(halfFovH),
+  ) * 1.05;
+  const dir = kind === 'top'
+    ? new THREE.Vector3(0, 1, 0.02).normalize()
+    : new THREE.Vector3(0.62, 0.48, 0.78).normalize();
+  controls.target.copy(sphere.center);
+  camera.position.copy(sphere.center).addScaledVector(dir, dist);
+  camera.lookAt(sphere.center);
+  controls.update();
+}
+
+const panKeys = new Set();
+let lastPanAt = 0;
+function applyPanKeys(now) {
+  if (!panKeys.size || state.mode !== 'build') { lastPanAt = now; return; }
+  const dt = Math.min(0.05, Math.max(0, (now - lastPanAt) / 1000));
+  lastPanAt = now;
+  if (!dt) return;
+  const fwd = new THREE.Vector3();
+  camera.getWorldDirection(fwd);
+  fwd.y = 0;
+  if (fwd.lengthSq() < 1e-6) return;
+  fwd.normalize();
+  const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+  const move = new THREE.Vector3();
+  if (panKeys.has('KeyW') || panKeys.has('ArrowUp')) move.add(fwd);
+  if (panKeys.has('KeyS') || panKeys.has('ArrowDown')) move.sub(fwd);
+  if (panKeys.has('KeyD') || panKeys.has('ArrowRight')) move.add(right);
+  if (panKeys.has('KeyA') || panKeys.has('ArrowLeft')) move.sub(right);
+  if (!move.lengthSq()) return;
+  move.normalize().multiplyScalar(camera.position.distanceTo(controls.target) * 0.9 * dt);
+  camera.position.add(move);
+  controls.target.add(move);
+}
+
+addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) || '';
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(tag)) return;
+  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+    if (!e.ctrlKey && !e.metaKey && state.mode === 'build') {
+      panKeys.add(e.code);
+      e.preventDefault();
+    }
+  } else if (e.code === 'KeyT' && state.mode === 'build' && !e.ctrlKey && !e.metaKey) {
+    setCameraView('top');
+  }
+});
+addEventListener('keyup', (e) => panKeys.delete(e.code));
 
 function fillSelect(id, keys, labels) {
   const el = $(id);
@@ -1365,7 +1714,8 @@ addEventListener('resize', () => {
   if (composer) composer.setSize(innerWidth, innerHeight);
 });
 
-renderer.setAnimationLoop(() => {
+renderer.setAnimationLoop((now) => {
+  applyPanKeys(now);
   controls.update();
   // туман подстраивается под дистанцию: иначе небоскрёб «тонет» при отдалении
   const camDist = camera.position.distanceTo(controls.target);
@@ -1412,6 +1762,13 @@ $('catalog-clear').addEventListener('click', () => {
   $('catalog-filter').focus();
 });
 
+$('tray-filter').addEventListener('input', (e) => {
+  trayFilterText = e.target.value;
+  renderTrayItems();
+});
+$('cam-top').addEventListener('click', () => setCameraView('top'));
+$('cam-iso').addEventListener('click', () => setCameraView('iso'));
+
 /* ------------------------------------------------ сворачивание панели -- */
 
 function setPanelCollapsed(collapsed, save = true) {
@@ -1420,6 +1777,7 @@ function setPanelCollapsed(collapsed, save = true) {
   panel.classList.toggle('collapsed', collapsed);
   panel.setAttribute('aria-hidden', collapsed ? 'true' : 'false');
   panel.inert = collapsed;
+  $('tray')?.classList.toggle('left-collapsed', collapsed);
   $('panel-open').hidden = !collapsed;
   if (save) {
     try { localStorage.setItem('metalparts.panel', collapsed ? 'closed' : 'open'); } catch { /* localStorage недоступен */ }
