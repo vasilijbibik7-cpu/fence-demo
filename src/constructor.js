@@ -162,6 +162,7 @@ export class Constructor {
     this.pendingSpanCommit = null;
     this.rectDrag = null;        // заливка прямоугольника (пол/кровля)
     this.pendingRectFill = null;
+    this.fillToken = 0;          // поколение заливок: отмена по сбросу сцены/кисти
     this.rectPreview = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0x5ad2ff, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }),
@@ -337,14 +338,7 @@ export class Constructor {
   async setBrush(partId, optsOverride = null) {
     this.brushToken += 1;
     const token = this.brushToken;
-    this.spanRun = null;
-    this.pendingSpanCommit = null;
-    this.rectDrag = null;
-    this.pendingRectFill = null;
-    this.hideRectPreview();
-    this.polyDrag = null;
-    this.pendingPolyFill = null;
-    this.hidePolyPreview();
+    this.cancelPreviews();
     this.chainActive = false;
     this.clearGhost();
     this.brushId = partId || null;
@@ -533,6 +527,24 @@ export class Constructor {
 
   clearSnapDots() {
     for (const dot of this.snapDotPool) dot.visible = false;
+  }
+
+  /** Сбросить все активные drag-линии и превью (очистка сцены, смена кисти): заливки в полёте отмирают по fillToken. */
+  cancelPreviews() {
+    this.rectDrag = null;
+    this.pendingRectFill = null;
+    this.polyDrag = null;
+    this.pendingPolyFill = null;
+    this.spanRun = null;
+    this.pendingSpanCommit = null;
+    this.fillToken++;
+    this.hideRectPreview();
+    this.hidePolyPreview();
+    this.clearSnapDots();
+    this.marker.visible = false;
+    this.resetGhostScale();
+    if (this.onRectPreview) this.onRectPreview(null);
+    if (this.onPolyPreview) this.onPolyPreview(null);
   }
 
   /**
@@ -744,6 +756,7 @@ export class Constructor {
   async fillRect(run) {
     if (this.busy) { this.pendingRectFill = run; return; }
     this.busy = true;
+    const token = this.fillToken;
     let placed = 0;
     let skipped = 0;
     try {
@@ -752,6 +765,7 @@ export class Constructor {
       const bodyH = isRoof ? ((this.brushOpts && this.brushOpts.deckThickness) || 0.2) : 0;
       for (let ix = 0; ix < run.nx; ix++) {
         for (let iz = 0; iz < run.nz; iz++) {
+          if (token !== this.fillToken) break;   // сцену очистили/сменили кисть посреди заливки
           const px = run.x0 + run.pieceW * ix;
           const pz = run.z0 + run.pieceD * iz;
           const box = new THREE.Box3(
@@ -879,6 +893,7 @@ export class Constructor {
   async fillPolygon(run) {
     if (this.busy) { this.pendingPolyFill = run; return; }
     this.busy = true;
+    const token = this.fillToken;
     let placed = 0;
     let skipped = 0;
     let fw = 0;
@@ -917,6 +932,7 @@ export class Constructor {
       const th = (this.brushOpts && this.brushOpts.thickness) || 0.25;
       for (let ix = 0; ix < nx; ix++) {
         for (let iz = 0; iz < nz; iz++) {
+          if (token !== this.fillToken) break;   // сцену очистили/сменили кисть посреди заливки
           const u0 = umin + pieceW * ix;
           const v0 = vmin + pieceD * iz;
           const clipped = clipPolygonByRect(uv, u0, u0 + pieceW, v0, v0 + pieceD);
@@ -1681,6 +1697,7 @@ export class Constructor {
 
   /** Очистка сцены. commit=false — из внутренних перестроений (историю не трогаем). */
   clear(commit = true) {
+    this.cancelPreviews();
     const pre = this.snapshot();
     for (const e of this.entries) {
       this.group.remove(e.group);
