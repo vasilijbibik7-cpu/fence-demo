@@ -726,9 +726,8 @@ export class Constructor {
         const entry = await this.addModule('fence', from.x, from.y, from.z, ry, opts);
         if (entry) this.chainPlaced = true;
       } else if (run.partId === 'bld-wall') {
-        const variant = this.brushOpts && this.brushOpts.variant;
-        const target = (variant === 'door' || variant === 'window') ? 6 : 3;
-        const n = Math.max(1, Math.round(len / target));
+        // один модуль на сегмент до 6 м (максимум контрола width), длиннее — равными кусками ≤6 м
+        const n = Math.max(1, Math.ceil(len / 6));
         const piece = len / n;
         const ax = Math.cos(ry);
         const az = -Math.sin(ry);
@@ -808,7 +807,7 @@ export class Constructor {
 
     if (this.brushId) {
       this.updateGhost();
-      const isSpan = (this.brushId === 'fence' || this.brushId === 'bld-wall') && this.ghost;
+      const isSpan = this.brushId === 'fence' || this.brushId === 'bld-wall';
       if (isSpan && this.spanRun) {
         // клик по углу: фиксируем текущий сегмент и начинаем следующий;
         // клик по текущей точке (сегмент не вытянут) — конец линии
@@ -834,16 +833,27 @@ export class Constructor {
       this.chainPre = this.snapshot();
       this.chainPlaced = false;
       if (isSpan) {
-        // забор / стена: не ставим сразу, а начинаем линию от этой точки
+        // забор / стена: не ставим сразу, а начинаем линию от этой точки.
+        // Призрак мог ещё строиться (первая загрузка) — тогда стартуем от точки под курсором.
         const bw = (this.brushOpts && this.brushOpts.sectionWidth) || 2;
-        this.spanRun = {
-          partId: this.brushId,
-          points: [{
+        let startPt;
+        if (this.ghost) {
+          startPt = {
             x: this.ghost.position.x, y: this.ghost.position.y, z: this.ghost.position.z,
             kind: this.lastSnapKind,
-          }],
+          };
+        } else {
+          const p = this.groundPoint(e);
+          if (!p) { this.chainPre = null; return; }
+          startPt = {
+            x: Math.round(p.x / GRID) * GRID, y: 0, z: Math.round(p.z / GRID) * GRID, kind: 'grid',
+          };
+        }
+        this.spanRun = {
+          partId: this.brushId,
+          points: [startPt],
           held: true, moved: false, len: 0, ry: this.ghost.rotation.y,
-          endX: this.ghost.position.x, endZ: this.ghost.position.z,
+          endX: startPt.x, endZ: startPt.z,
           segIndex: 0,
           baseSpan: this.brushId === 'fence'
             ? ((this.brushOpts && this.brushOpts.sections) || 1) * bw
