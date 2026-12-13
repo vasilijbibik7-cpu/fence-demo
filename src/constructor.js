@@ -112,6 +112,8 @@ export class Constructor {
     scene.add(this.snapDots);
     this.chainPre = null;        // снапшот перед цепочкой протяжки (один undo на всю цепочку)
     this.chainPlaced = false;
+    this.spanDrag = null;        // drag-пролёт забора: {startX,startY,startZ,ry,kind,baseSpan,sectionWidth,moved,len}
+    this.lastSnapKind = 'grid';  // тип фиксации последнего снапа призрака
 
     this.onPointerDown = this.onPointerDown.bind(this);
     this.onPointerMove = this.onPointerMove.bind(this);
@@ -266,6 +268,7 @@ export class Constructor {
   async setBrush(partId, optsOverride = null) {
     this.brushToken += 1;
     const token = this.brushToken;
+    this.spanDrag = null;
     this.clearGhost();
     this.brushId = partId || null;
     if (!partId) { this.notify(); return; }
@@ -293,6 +296,7 @@ export class Constructor {
     });
     this.marker.position.set(s.x, s.y + 0.012, s.z);
     this.marker.visible = true;
+    this.lastSnapKind = s.kind;
     // цвет кольца = тип фиксации: проём — зелёный, сосед/верх — синий/янтарь, сетка — приглушён
     this.marker.material.color.setHex(s.kind === 'opening' ? 0x7dff8a
       : s.kind === 'neighbor' ? 0x5ad2ff
@@ -522,6 +526,35 @@ export class Constructor {
     this.place(false);
   }
 
+  resetGhostScale() {
+    if (this.ghost) this.ghost.scale.x = 1;
+  }
+
+  /**
+   * Drag-пролёт забора: призрак растягивается от стартовой точки к курсору
+   * вдоль оси направления (поворот задаётся Q/E до начала протяжки).
+   * Длина квантуется по сетке 0.5 м; конец точно в квантованной точке.
+   */
+  updateSpanPreview(e) {
+    const sd = this.spanDrag;
+    if (!sd || !this.ghost) return;
+    const p = this.groundPoint(e);
+    if (!p) return;
+    const ax = Math.cos(sd.ry);
+    const az = -Math.sin(sd.ry);
+    const proj = (p.x - sd.startX) * ax + (p.z - sd.startZ) * az;
+    const snapped = Math.round(proj / GRID) * GRID;
+    sd.len = snapped;
+    sd.moved = Math.abs(snapped) >= 1.0;
+    const len = Math.max(Math.abs(snapped), GRID);
+    this.ghost.rotation.y = sd.ry + (snapped < 0 ? Math.PI : 0);
+    this.ghost.position.set(sd.startX, sd.startY, sd.startZ);
+    this.ghost.scale.x = len / sd.baseSpan;
+    this.marker.position.set(sd.startX + ax * snapped, sd.startY + 0.012, sd.startZ + az * snapped);
+    this.marker.material.color.setHex(sd.moved ? 0x7dff8a : 0x6f8fa8);
+    this.marker.visible = true;
+  }
+
   /* ---------------------------------------------------------- мышь -- */
 
   ndc(e) {
@@ -561,6 +594,18 @@ export class Constructor {
       // начало возможной цепочки: снимок один, коммит — на отпускании кнопки
       this.chainPre = this.snapshot();
       this.chainPlaced = false;
+      if (this.brushId === 'fence' && this.ghost) {
+        // забор: не ставим сразу, а начинаем drag-пролёт от этой точки
+        const bw = (this.brushOpts && this.brushOpts.sectionWidth) || 2;
+        this.spanDrag = {
+          startX: this.ghost.position.x, startY: this.ghost.position.y, startZ: this.ghost.position.z,
+          ry: this.ghost.rotation.y, kind: this.lastSnapKind,
+          baseSpan: ((this.brushOpts && this.brushOpts.sections) || 1) * bw,
+          sectionWidth: bw, moved: false, len: 0,
+        };
+        this.clearSnapDots();
+        return;
+      }
       this.place(false);
       return;
     }
@@ -610,6 +655,11 @@ export class Constructor {
       return;
     }
 
+    if (this.spanDrag) {
+      this.updateSpanPreview(e);
+      return;
+    }
+
     if (this.ghost) {
       this.updateGhost();
       // протяжка: кнопка ещё зажата — ставим следующие модули цепочки по мере освобождения места
@@ -618,6 +668,36 @@ export class Constructor {
   }
 
   async onPointerUp() {
+    if (this.spanDrag) {
+      const sd = this.spanDrag;
+      this.spanDrag = null;
+      this.resetGhostScale();
+      if (this.brushId === 'fence') {
+        if (sd.moved) {
+          // один длинный пролёт: секций — по длине, ширина секции — точная под длину
+          const len = Math.abs(sd.len);
+          const sections = Math.max(1, Math.round(len / sd.sectionWidth));
+          const opts = {
+            ...(this.brushOpts || {}),
+            sections,
+            sectionWidth: len / sections,
+            // старт от существующей опоры — без двойного столба в стыке
+            startPost: (sd.kind === 'neighbor' || sd.kind === 'opening') ? false : (this.brushOpts && this.brushOpts.startPost),
+          };
+          const ry = sd.ry + (sd.len < 0 ? Math.PI : 0);
+          this.busy = true;
+          try {
+            const entry = await this.addModule('fence', sd.startX, sd.startY, sd.startZ, ry, opts);
+            if (entry) this.chainPlaced = true;
+          } finally {
+            this.busy = false;
+          }
+        } else {
+          this.updateGhost();
+          await this.place(false);
+        }
+      }
+    }
     if (this.drag || this.pending) {
       this.canvas.style.cursor = '';
       // реальное перетаскивание — один шаг истории
@@ -652,6 +732,10 @@ export class Constructor {
     }
 
     if (e.key === 'Escape') {
+      this.spanDrag = null;
+      this.resetGhostScale();
+      this.chainPre = null;
+      this.chainPlaced = false;
       if (this.brushId) this.setBrush(null);
       else this.select(null);
       return;

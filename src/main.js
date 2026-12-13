@@ -1240,7 +1240,9 @@ function updateTraySelected() {
   const variant = trayPresetOpts && trayPresetOpts.variant
     ? { solid: ' · глухая', window: ' · под окно', door: ' · с дверью' }[trayPresetOpts.variant] || ''
     : '';
-  dim.textContent = ` · ${part.id}${variant} — клик, тяните или ведите цепочку`;
+  dim.textContent = ` · ${part.id}${variant} — ` + (part.id === 'fence'
+    ? 'клик: обычный забор, зажал и потянул: длинный пролёт'
+    : 'клик, тяните или ведите цепочку');
   el.append(name, dim);
 }
 
