@@ -12,6 +12,7 @@ export const FLOOR_MODULE_DEFAULTS = {
   edge: 'none',      // none (плоский пол) | parapet | grate
   parapet: 0.9,      // высота парапета, м
   beams: 3,          // число балок снизу
+  clip: null,        // контур обрезки плиты [[x,z],...] в локальных осях (заливка комнаты)
 };
 
 /** Плита перекрытия (пол этажа). */
