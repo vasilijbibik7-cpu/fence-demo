@@ -963,10 +963,11 @@ export class Constructor {
             new THREE.Vector3(Math.max(...corners.map((c) => c[0])), run.startY, Math.max(...corners.map((c) => c[1]))),
           );
           if (this.footprintOverlaps(box)) { skipped++; continue; }
-          const opts = { ...(this.brushOpts || {}), width: pieceW, depth: pieceD };
+          const opts = { ...(run.slabOpts || this.brushOpts || {}), width: pieceW, depth: pieceD };
           if (area < pieceW * pieceD * 0.98) {
             opts.clip = clipped.map(([u, v]) => [u - u0, v - v0]);
           }
+          if (run.roomMeta) opts._roomFill = run.roomMeta;
           const entry = await this.addModule('bld-floor', wx0, run.startY, wz0, ry, opts);
           if (entry) { placed++; this.chainPlaced = true; }
         }
@@ -1025,6 +1026,28 @@ export class Constructor {
       segs.push({ x1: e.x, z1: e.z, x2: e.x + ax * size.x, z2: e.z + az * size.x });
     }
     if (segs.length < 3) return [];
+    // приварить концы сегментов к соседним стенам (стык с зазором до 0.35 м замыкаем)
+    for (let i = 0; i < segs.length; i++) {
+      const ends = [['x1', 'z1'], ['x2', 'z2']];
+      for (const [kx, kz] of ends) {
+        let best = null;
+        let bestD = 0.35;
+        for (let j = 0; j < segs.length; j++) {
+          if (j === i) continue;
+          const o = segs[j];
+          const dx = o.x2 - o.x1;
+          const dz = o.z2 - o.z1;
+          const len2 = dx * dx + dz * dz;
+          if (len2 < 1e-12) continue;
+          const t = Math.max(0, Math.min(1, ((segs[i][kx] - o.x1) * dx + (segs[i][kz] - o.z1) * dz) / len2));
+          const px = o.x1 + dx * t;
+          const pz = o.z1 + dz * t;
+          const d = Math.hypot(px - segs[i][kx], pz - segs[i][kz]);
+          if (d < bestD) { bestD = d; best = { x: px, z: pz }; }
+        }
+        if (best) { segs[i][kx] = best.x; segs[i][kz] = best.z; }
+      }
+    }
     const cross = (ax_, az_, bx_, bz_) => ax_ * bz_ - az_ * bx_;
     const splits = segs.map(() => [0, 1]);
     for (let i = 0; i < segs.length; i++) {
@@ -1109,17 +1132,23 @@ export class Constructor {
           a = b; b = nb;
         } while (!(a === a0 && b === b0) && ++guard < 10000);
         verts.push(a);
+        // убрать шпоры (висячие сегменты: туда-обратно по одному ребру)
+        const stack = [];
+        for (const id of verts.slice(0, -1)) {
+          if (stack.length >= 2 && stack[stack.length - 2] === id) stack.pop();
+          else stack.push(id);
+        }
         let area2 = 0;
-        for (let i = 0; i + 1 < verts.length; i++) {
-          const p = nodes.get(verts[i]);
-          const q = nodes.get(verts[i + 1]);
+        for (let i = 0; i < stack.length; i++) {
+          const p = nodes.get(stack[i]);
+          const q = nodes.get(stack[(i + 1) % stack.length]);
           area2 += p.x * q.z - q.x * p.z;
         }
         const area = area2 / 2;
         if (area > 0.5) {
           faces.push({
             area,
-            pts: verts.slice(0, -1).map((id) => { const n = nodes.get(id); return { x: n.x, z: n.z }; }),
+            pts: stack.map((id) => { const n = nodes.get(id); return { x: n.x, z: n.z }; }),
           });
         }
       }
@@ -1140,6 +1169,92 @@ export class Constructor {
       if (pointInPolygon(face.pts, x, z)) return face;
     }
     return null;
+  }
+
+  nextRoomGid() {
+    let max = 0;
+    for (const e of this.entries) {
+      const g = e.opts && e.opts._roomFill && e.opts._roomFill.gid;
+      if (typeof g === 'number' && g > max) max = g;
+    }
+    return max + 1;
+  }
+
+  scheduleRoomReconcile() {
+    clearTimeout(this._roomTimer);
+    this._roomTimer = setTimeout(() => {
+      this.reconcileRoomFills().catch((e) => console.error('room reconcile', e));
+    }, 500);
+  }
+
+  /**
+   * Автообновление полов комнат: если геометрия комнаты изменилась (стену сдвинули,
+   * добавили перегородку) — её плиты перестраиваются под новый контур.
+   * Если комната исчезла (контур разомкнулся) — плиты не трогаем (не деструктивно).
+   */
+  async reconcileRoomFills() {
+    if (this.busy || this.drag) { this.scheduleRoomReconcile(); return; }
+    const faces = this.buildRoomFaces();
+    this.roomFacesCache = faces;
+    this.roomsDirty = false;
+    const groups = new Map();
+    for (const e of this.entries) {
+      const m = e.opts && e.opts._roomFill;
+      if (!m || !m.face) continue;
+      if (!groups.has(m.gid)) groups.set(m.gid, { meta: m, entries: [] });
+      groups.get(m.gid).entries.push(e);
+    }
+    if (!groups.size) return;
+    const sameFace = (a, b) => {
+      if (a.length !== b.length) return false;
+      const setA = new Set(a.map((p) => Math.round(p.x * 50) + ',' + Math.round(p.z * 50)));
+      return b.every((p) => setA.has(Math.round(p.x * 50) + ',' + Math.round(p.z * 50)));
+    };
+    for (const grp of groups.values()) {
+      const meta = grp.meta;
+      const oldPts = meta.face;
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const p of oldPts) {
+        x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+        z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z);
+      }
+      const samples = [];
+      for (let x = x0 + 0.2; x < x1; x += 0.4) {
+        for (let z = z0 + 0.2; z < z1; z += 0.4) {
+          if (pointInPolygon(oldPts, x, z)) samples.push([x, z]);
+        }
+      }
+      let best = null;
+      let bestScore = 0;
+      for (const face of faces) {
+        let hit = 0;
+        for (const [x, z] of samples) if (pointInPolygon(face.pts, x, z)) hit++;
+        const score = samples.length ? hit / samples.length : 0;
+        if (score > bestScore) { bestScore = score; best = face; }
+      }
+      if (!best || bestScore < 0.25) continue;
+      if (sameFace(best.pts, oldPts)) continue;
+      for (const e of [...grp.entries]) {
+        if (this.selected === e) this.select(null);
+        this.group.remove(e.group);
+        e.group.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+        const idx = this.entries.indexOf(e);
+        if (idx >= 0) this.entries.splice(idx, 1);
+      }
+      const newMeta = { ...meta, face: best.pts.map((pt) => ({ x: pt.x, z: pt.z })) };
+      const run = {
+        partId: 'bld-floor',
+        points: best.pts.map((pt) => ({ x: pt.x, y: meta.levelY, z: pt.z })),
+        startY: meta.levelY,
+        tileW: meta.tileW,
+        tileD: meta.tileD,
+        slabOpts: meta.opts,
+        roomMeta: newMeta,
+        ry: 0,
+        cursor: { x: best.pts[0].x, z: best.pts[0].z },
+      };
+      await this.fillPolygon(run);
+    }
   }
 
   /**
@@ -1480,12 +1595,24 @@ export class Constructor {
           this.hidePolyPreview();
           this.hoverFace = null;
           const startY = this.ghost ? this.ghost.position.y : 0;
+          const tileW = (this.brushOpts && this.brushOpts.width) || 3;
+          const tileD = (this.brushOpts && this.brushOpts.depth) || 3;
+          const slabOpts = { ...(this.brushOpts || {}) };
           const run = {
             partId: 'bld-floor',
             points: face.pts.map((pt) => ({ x: pt.x, y: startY, z: pt.z })),
             startY,
-            tileW: (this.brushOpts && this.brushOpts.width) || 3,
-            tileD: (this.brushOpts && this.brushOpts.depth) || 3,
+            tileW,
+            tileD,
+            slabOpts,
+            roomMeta: {
+              gid: this.nextRoomGid(),
+              face: face.pts.map((pt) => ({ x: pt.x, z: pt.z })),
+              levelY: startY,
+              tileW,
+              tileD,
+              opts: slabOpts,
+            },
             ry: 0,
             cursor: { x: gp.x, z: gp.z },
           };
@@ -1685,7 +1812,8 @@ export class Constructor {
       this.pending = null;
       this.notify();
     }
-    if (this.chainPre !== null) {
+    // активная линия/полигон/прямоугольник ещё держит chainPre до своего завершения (Esc/финал)
+    if (this.chainPre !== null && !this.spanRun && !this.polyDrag && !this.rectDrag) {
       // последняя постановка цепочки могла ещё строиться — дождаться её перед коммитом
       const t0 = Date.now();
       while (this.busy && Date.now() - t0 < 3000) {
@@ -2038,6 +2166,7 @@ export class Constructor {
 
   notify() {
     this.roomsDirty = true;
+    this.scheduleRoomReconcile();
     this.onChange(this);
   }
 }
