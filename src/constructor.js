@@ -61,6 +61,17 @@ function clipPolygonByRect(poly, u0, u1, v0, v1) {
   return out;
 }
 
+/** Точка внутри полигона (even-odd луч), pts: [{x,z}]. */
+function pointInPolygon(pts, x, z) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i].x, zi = pts[i].z;
+    const xj = pts[j].x, zj = pts[j].z;
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
 const GRID = 0.5;          // шаг сетки по X/Z, м
 const LEVEL_STEP = 0.25;   // шаг по высоте, м
 const SNAP_DIST = 1.1;     // дистанция притяжения к краю соседа, м
@@ -175,12 +186,15 @@ export class Constructor {
     this.pendingPolyFill = null;
     this.polyPreview = new THREE.Mesh(
       new THREE.BufferGeometry(),
-      new THREE.MeshBasicMaterial({ color: 0x5ad2ff, transparent: true, opacity: 0.25, depthWrite: false, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: 0x5ad2ff, transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide }),
     );
     this.polyPreview.renderOrder = 997;
     this.polyPreview.visible = false;
     this.polyPreview.raycast = () => {};
     scene.add(this.polyPreview);
+    this.roomFacesCache = null;  // замкнутые области из графа стен
+    this.roomsDirty = true;
+    this.hoverFace = null;       // комната под курсором в режиме пола
     this.slideTarget = null;     // окно/дверь едет по глухой стене: {entry,offsetX,ry,socket:{x,y,z}}
     this.lastSnapKind = 'grid';  // тип фиксации последнего снапа призрака
 
@@ -367,6 +381,7 @@ export class Constructor {
     });
     this.marker.position.set(s.x, s.y + 0.012, s.z);
     this.marker.visible = true;
+    if (this.ghost) this.ghost.visible = true;
     this.lastSnapKind = s.kind;
     // окно/дверь на глухой стене: едет по её плоскости (проём появится при постановке)
     this.slideTarget = null;
@@ -856,7 +871,7 @@ export class Constructor {
     if (!run) return;
     const p = this.groundPoint(e);
     if (!p) return;
-    const sp = this.snapPolygonPoint(p);
+    const sp = this.snapPolygonPointFromEvent(e, p);
     run.cursor = sp;
     const last = run.points[run.points.length - 1];
     const previewPts = Math.hypot(sp.x - last.x, sp.z - last.z) > 0.01
@@ -995,6 +1010,194 @@ export class Constructor {
     }
     if (this.onPolyPreview) this.onPolyPreview(null);
     this.updateGhost();
+  }
+
+  /* ------------------------------------------- комнаты (граф стен) -- */
+
+  /** Замкнутые области из отрезков стен: разрезание в пересечениях, планарный граф, обход граней. */
+  buildRoomFaces() {
+    const segs = [];
+    for (const e of this.entries) {
+      if (e.part !== 'bld-wall') continue;
+      const size = e.localBox.getSize(new THREE.Vector3());
+      const ax = Math.cos(e.ry);
+      const az = -Math.sin(e.ry);
+      segs.push({ x1: e.x, z1: e.z, x2: e.x + ax * size.x, z2: e.z + az * size.x });
+    }
+    if (segs.length < 3) return [];
+    const cross = (ax_, az_, bx_, bz_) => ax_ * bz_ - az_ * bx_;
+    const splits = segs.map(() => [0, 1]);
+    for (let i = 0; i < segs.length; i++) {
+      for (let j = i + 1; j < segs.length; j++) {
+        const a = segs[i];
+        const b = segs[j];
+        const rx = a.x2 - a.x1, rz = a.z2 - a.z1;
+        const sx = b.x2 - b.x1, sz = b.z2 - b.z1;
+        const denom = cross(rx, rz, sx, sz);
+        const qpx = b.x1 - a.x1, qpz = b.z1 - a.z1;
+        if (Math.abs(denom) > 1e-9) {
+          const t = cross(qpx, qpz, sx, sz) / denom;
+          const u = cross(qpx, qpz, rx, rz) / denom;
+          if (t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) {
+            splits[i].push(Math.max(0, Math.min(1, t)));
+            splits[j].push(Math.max(0, Math.min(1, u)));
+          }
+        } else if (Math.abs(cross(qpx, qpz, rx, rz)) < 1e-9) {
+          const addProj = (seg, px, pz, arr) => {
+            const dx = seg.x2 - seg.x1, dz = seg.z2 - seg.z1;
+            const len2 = dx * dx + dz * dz;
+            if (len2 < 1e-12) return;
+            const t = ((px - seg.x1) * dx + (pz - seg.z1) * dz) / len2;
+            if (t > 1e-9 && t < 1 - 1e-9) arr.push(t);
+          };
+          addProj(a, b.x1, b.z1, splits[i]); addProj(a, b.x2, b.z2, splits[i]);
+          addProj(b, a.x1, a.z1, splits[j]); addProj(b, a.x2, a.z2, splits[j]);
+        }
+      }
+    }
+    const nodes = new Map();
+    const getNode = (x, z) => {
+      const k = Math.round(x * 50) + ',' + Math.round(z * 50);
+      if (!nodes.has(k)) nodes.set(k, { id: k, x: Math.round(x * 50) / 50, z: Math.round(z * 50) / 50 });
+      return nodes.get(k);
+    };
+    const edgeSet = new Set();
+    const adj = new Map();
+    const addEdge = (n1, n2) => {
+      if (n1.id === n2.id) return;
+      const key = n1.id < n2.id ? n1.id + '|' + n2.id : n2.id + '|' + n1.id;
+      if (edgeSet.has(key)) return;
+      edgeSet.add(key);
+      if (!adj.has(n1.id)) adj.set(n1.id, []);
+      if (!adj.has(n2.id)) adj.set(n2.id, []);
+      adj.get(n1.id).push(n2.id);
+      adj.get(n2.id).push(n1.id);
+    };
+    segs.forEach((s, i) => {
+      const ts = [...new Set(splits[i].map((t) => Math.round(t * 1e6) / 1e6))].sort((x, y) => x - y);
+      for (let k = 0; k + 1 < ts.length; k++) {
+        if (ts[k + 1] - ts[k] < 1e-9) continue;
+        addEdge(
+          getNode(s.x1 + (s.x2 - s.x1) * ts[k], s.z1 + (s.z2 - s.z1) * ts[k]),
+          getNode(s.x1 + (s.x2 - s.x1) * ts[k + 1], s.z1 + (s.z2 - s.z1) * ts[k + 1]),
+        );
+      }
+    });
+    for (const [id, nbrs] of adj) {
+      const n = nodes.get(id);
+      nbrs.sort((a, b) => {
+        const na = nodes.get(a);
+        const nb = nodes.get(b);
+        return Math.atan2(na.z - n.z, na.x - n.x) - Math.atan2(nb.z - n.z, nb.x - n.x);
+      });
+    }
+    const visited = new Set();
+    const faces = [];
+    for (const [a0, nbrs] of adj) {
+      for (const b0 of nbrs) {
+        if (visited.has(a0 + '>' + b0)) continue;
+        const verts = [];
+        let a = a0;
+        let b = b0;
+        let guard = 0;
+        do {
+          visited.add(a + '>' + b);
+          verts.push(a);
+          const outs = adj.get(b) || [];
+          const idx = outs.indexOf(a);
+          const nb = outs[(idx - 1 + outs.length) % outs.length];
+          a = b; b = nb;
+        } while (!(a === a0 && b === b0) && ++guard < 10000);
+        verts.push(a);
+        let area2 = 0;
+        for (let i = 0; i + 1 < verts.length; i++) {
+          const p = nodes.get(verts[i]);
+          const q = nodes.get(verts[i + 1]);
+          area2 += p.x * q.z - q.x * p.z;
+        }
+        const area = area2 / 2;
+        if (area > 0.5) {
+          faces.push({
+            area,
+            pts: verts.slice(0, -1).map((id) => { const n = nodes.get(id); return { x: n.x, z: n.z }; }),
+          });
+        }
+      }
+    }
+    return faces;
+  }
+
+  getRoomFaces() {
+    if (this.roomsDirty || !this.roomFacesCache) {
+      this.roomFacesCache = this.buildRoomFaces();
+      this.roomsDirty = false;
+    }
+    return this.roomFacesCache;
+  }
+
+  roomAtPoint(x, z) {
+    for (const face of this.getRoomFaces()) {
+      if (pointInPolygon(face.pts, x, z)) return face;
+    }
+    return null;
+  }
+
+  /**
+   * Точка полигона по событию: сначала рейкаст по стенам — попадание в стену
+   * проецируется на её базовый отрезок (работает в изометрии, где наземная
+   * точка уезжает за стену); иначе наземный снап как раньше.
+   */
+  snapPolygonPointFromEvent(e, p) {
+    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    const hits = this.raycaster.intersectObjects(this.group.children, true);
+    for (const h of hits) {
+      let o = h.object;
+      while (o.parent && o.parent !== this.group) o = o.parent;
+      if (o.parent !== this.group) continue;
+      const entry = this.entries.find((en) => en.group === o);
+      if (!entry || entry.part !== 'bld-wall') break;
+      const size = entry.localBox.getSize(new THREE.Vector3());
+      const ax = Math.cos(entry.ry);
+      const az = -Math.sin(entry.ry);
+      let along = (h.point.x - entry.x) * ax + (h.point.z - entry.z) * az;
+      if (Math.abs(along) < 0.7) along = 0;
+      else if (Math.abs(along - size.x) < 0.7) along = size.x;
+      along = Math.max(0, Math.min(size.x, along));
+      return { x: entry.x + ax * along, z: entry.z + az * along };
+    }
+    return this.snapPolygonPoint(p);
+  }
+
+  /** Ховер комнаты под курсором (кисть пола без активного полигона): превью грани + текст в трее. */
+  updateRoomHover(e) {
+    const p = this.groundPoint(e);
+    const face = p ? this.roomAtPoint(p.x, p.z) : null;
+    if (face !== this.hoverFace) {
+      this.hoverFace = face;
+      if (face) {
+        const shape = new THREE.Shape(face.pts.map((pt) => new THREE.Vector2(pt.x, pt.z)));
+        const geo = new THREE.ShapeGeometry(shape);
+        geo.rotateX(Math.PI / 2);
+        this.polyPreview.geometry.dispose();
+        this.polyPreview.geometry = geo;
+        this.polyPreview.position.y = ((this.ghost ? this.ghost.position.y : 0) + 0.03);
+        this.polyPreview.visible = true;
+        if (this.ghost) this.ghost.visible = false;
+        if (this.onPolyPreview) this.onPolyPreview({ room: true, area: face.area, count: face.pts.length });
+      } else {
+        this.hidePolyPreview();
+        this.marker.visible = false;
+        if (this.onPolyPreview) this.onPolyPreview(null);
+      }
+    }
+    if (face) {
+      this.marker.position.set(p.x, (this.ghost ? this.ghost.position.y : 0) + 0.012, p.z);
+      this.marker.material.color.setHex(0x7dff8a);
+      this.marker.visible = true;
+    } else if (this.ghost) {
+      this.ghost.visible = true;
+      this.updateGhost();
+    }
   }
 
   /**
@@ -1270,6 +1473,25 @@ export class Constructor {
         return;
       }
       if (isPoly) {
+        // клик внутри замкнутой комнаты — заливаем её целиком (Room Fill)
+        const gp = this.groundPoint(e);
+        const face = gp ? this.roomAtPoint(gp.x, gp.z) : null;
+        if (face) {
+          this.hidePolyPreview();
+          this.hoverFace = null;
+          const startY = this.ghost ? this.ghost.position.y : 0;
+          const run = {
+            partId: 'bld-floor',
+            points: face.pts.map((pt) => ({ x: pt.x, y: startY, z: pt.z })),
+            startY,
+            tileW: (this.brushOpts && this.brushOpts.width) || 3,
+            tileD: (this.brushOpts && this.brushOpts.depth) || 3,
+            ry: 0,
+            cursor: { x: gp.x, z: gp.z },
+          };
+          this.fillPolygon(run);
+          return;
+        }
         // пол: не ставим сразу, а начинаем контур полигона от этой точки
         let startPt;
         if (this.ghost) {
@@ -1373,6 +1595,11 @@ export class Constructor {
 
     if (this.polyDrag) {
       this.updatePolyPreview(e);
+      return;
+    }
+
+    if (this.brushId === 'bld-floor' && !this.polyDrag) {
+      this.updateRoomHover(e);
       return;
     }
 
@@ -1810,6 +2037,7 @@ export class Constructor {
   }
 
   notify() {
+    this.roomsDirty = true;
     this.onChange(this);
   }
 }

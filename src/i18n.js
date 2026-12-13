@@ -793,7 +793,7 @@ const EN = {
   'под окно': 'window opening',
   'с дверью': 'door',
   'линией: клик-клик по углам или зажал и потянул': 'line: click-click by corners or hold & drag',
-  'полигон: кликайте углы комнаты, замкнуть — клик по первой точке или Enter': 'polygon: click room corners, close by clicking the first point or Enter',
+  'комната: клик внутри зальёт пол, или полигон по точкам': 'room: click inside to fill, or polygon by points',
   'прямоугольник: зажал и потянул или клик-клик по углам': 'rectangle: hold & drag or click-click by corners',
   'клик, тяните или ведите цепочку': 'click, drag or chain-place',
   'Готовим модуль...': 'Preparing module...',
@@ -810,6 +810,9 @@ const EN = {
   'Скопируйте вручную: ': 'Copy manually: ',
   'Ошибка запуска': 'Launch error',
   'Загружаем PBR-текстуры...': 'Loading PBR textures...',
+  'Комната': 'Room',
+  'м²': 'm²',
+  'клик зальёт пол': 'click to fill the floor',
 };
 
 let lang = (() => {

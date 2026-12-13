@@ -1252,6 +1252,10 @@ function onPolyPreviewInfo(info) {
   if (!el) return;
   clearTimeout(rectTextTimer);
   if (!info) { updateTraySelected(); return; }
+  if (info.room) {
+    el.textContent = `${L('Комната')} · ${info.area.toFixed(1)} ${L('м²')} — ${L('клик зальёт пол')}`;
+    return;
+  }
   if (info.done) {
     const skipped = info.skipped ? ` · ${L('пропущено занятых')}: ${info.skipped}` : '';
     el.textContent = info.placed
@@ -1294,7 +1298,7 @@ function updateTraySelected() {
   dim.textContent = ` · ${part.id}${variant} — ` + ((part.id === 'fence' || part.id === 'bld-wall')
     ? L('линией: клик-клик по углам или зажал и потянул')
     : part.id === 'bld-floor'
-      ? L('полигон: кликайте углы комнаты, замкнуть — клик по первой точке или Enter')
+      ? L('комната: клик внутри зальёт пол, или полигон по точкам')
       : part.id === 'bld-roof'
         ? L('прямоугольник: зажал и потянул или клик-клик по углам')
         : L('клик, тяните или ведите цепочку'));
