@@ -670,7 +670,7 @@ function updateBuildList() {
     el.appendChild(row);
   }
 }
-const BUILD_HINT = '<kbd>ЛКМ</kbd> поставить · зажал и ведёшь — цепочка модулей · плитку из трея можно тянуть на поле · '
+const BUILD_HINT = '<kbd>ЛКМ</kbd> поставить · зажал и ведёшь — цепочка · забор и стены — линией клик-клик по углам · плитку из трея можно тянуть на поле · '
   + '<kbd>WASD</kbd> панорама · <kbd>T</kbd> вид сверху · <kbd>Q</kbd><kbd>E</kbd> поворот · '
   + '<kbd>Ctrl</kbd>+<kbd>D</kbd> дубль · <kbd>Ctrl</kbd>+<kbd>Z</kbd> отмена · '
   + '<kbd>F</kbd> фокус · <kbd>Alt</kbd> без привязки · '
@@ -1240,8 +1240,8 @@ function updateTraySelected() {
   const variant = trayPresetOpts && trayPresetOpts.variant
     ? { solid: ' · глухая', window: ' · под окно', door: ' · с дверью' }[trayPresetOpts.variant] || ''
     : '';
-  dim.textContent = ` · ${part.id}${variant} — ` + (part.id === 'fence'
-    ? 'клик: обычный забор, зажал и потянул: длинный пролёт'
+  dim.textContent = ` · ${part.id}${variant} — ` + ((part.id === 'fence' || part.id === 'bld-wall')
+    ? 'линией: клик-клик по углам или зажал и потянул'
     : 'клик, тяните или ведите цепочку');
   el.append(name, dim);
 }

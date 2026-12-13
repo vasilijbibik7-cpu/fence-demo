@@ -112,7 +112,8 @@ export class Constructor {
     scene.add(this.snapDots);
     this.chainPre = null;        // снапшот перед цепочкой протяжки (один undo на всю цепочку)
     this.chainPlaced = false;
-    this.spanDrag = null;        // drag-пролёт забора: {startX,startY,startZ,ry,kind,baseSpan,sectionWidth,moved,len}
+    this.spanRun = null;         // линия пролёта (забор/стена): {partId,points,held,moved,...}
+    this.pendingSpanCommit = null;
     this.lastSnapKind = 'grid';  // тип фиксации последнего снапа призрака
 
     this.onPointerDown = this.onPointerDown.bind(this);
@@ -268,7 +269,8 @@ export class Constructor {
   async setBrush(partId, optsOverride = null) {
     this.brushToken += 1;
     const token = this.brushToken;
-    this.spanDrag = null;
+    this.spanRun = null;
+    this.pendingSpanCommit = null;
     this.clearGhost();
     this.brushId = partId || null;
     if (!partId) { this.notify(); return; }
@@ -531,28 +533,154 @@ export class Constructor {
   }
 
   /**
-   * Drag-пролёт забора: призрак растягивается от стартовой точки к курсору
-   * вдоль оси направления (поворот задаётся Q/E до начала протяжки).
-   * Длина квантуется по сетке 0.5 м; конец точно в квантованной точке.
+   * Конец сегмента пролёта: направление по драгу, но в пределах 20° от оси —
+   * прилипает к ортогонали; длина квантуется по сетке 0.5 м; конец в радиусе
+   * 0.7 м от существующей точки фиксации (столб/торец стены) садится точно в неё.
+   */
+  snapSpanEnd(p, from, partId) {
+    const dx = p.x - from.x;
+    const dz = p.z - from.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1e-6) return { x: from.x, z: from.z, ry: 0, len: 0 };
+    let ry = Math.atan2(-dz, dx);
+    const axes = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+    let bestAxis = null;
+    let bestDiff = Infinity;
+    for (const a of axes) {
+      let d = Math.abs(ry - a);
+      if (d > Math.PI) d = 2 * Math.PI - d;
+      if (d < bestDiff) { bestDiff = d; bestAxis = a; }
+    }
+    if (bestDiff <= 0.35) ry = bestAxis;   // ~20°: ортогональный снап
+    const ax = Math.cos(ry);
+    const az = -Math.sin(ry);
+    const proj = Math.round((dx * ax + dz * az) / GRID) * GRID;
+    let len = Math.max(0, proj);
+    let x = from.x + ax * len;
+    let z = from.z + az * len;
+    // точная посадка в существующую точку фиксации (столб забора / торец стены)
+    for (const sp of this.spanSnapPoints(partId)) {
+      if (Math.hypot(sp.x - x, sp.z - z) < 0.7) {
+        x = sp.x; z = sp.z;
+        len = Math.hypot(x - from.x, z - from.z);
+        if (len > 1e-6) ry = Math.atan2(-(z - from.z), x - from.x);
+        break;
+      }
+    }
+    return { x, z, ry, len };
+  }
+
+  spanSnapPoints(partId) {
+    const pts = [];
+    for (const e of this.entries) {
+      if (partId === 'fence' && e.part === 'fence' && this.hooks) {
+        const theirs = this.hooks(e.part, e.opts);
+        if (!theirs) continue;
+        const em = new THREE.Matrix4().makeRotationY(e.ry);
+        em.setPosition(e.x, e.y, e.z);
+        for (const s of theirs.sockets) {
+          if (s.kind !== 'post') continue;
+          const w = new THREE.Vector3(s.x, s.y, s.z).applyMatrix4(em);
+          pts.push({ x: w.x, z: w.z });
+        }
+      } else if (partId === 'bld-wall' && e.part === 'bld-wall') {
+        const size = e.localBox.getSize(new THREE.Vector3());
+        const ax = Math.cos(e.ry);
+        const az = -Math.sin(e.ry);
+        pts.push({ x: e.x, z: e.z }, { x: e.x + ax * size.x, z: e.z + az * size.x });
+      }
+    }
+    return pts;
+  }
+
+  /**
+   * Превью текущего сегмента линии: призрак растягивается от последней точки к курсору.
    */
   updateSpanPreview(e) {
-    const sd = this.spanDrag;
-    if (!sd || !this.ghost) return;
+    const run = this.spanRun;
+    if (!run || !this.ghost) return;
     const p = this.groundPoint(e);
     if (!p) return;
-    const ax = Math.cos(sd.ry);
-    const az = -Math.sin(sd.ry);
-    const proj = (p.x - sd.startX) * ax + (p.z - sd.startZ) * az;
-    const snapped = Math.round(proj / GRID) * GRID;
-    sd.len = snapped;
-    sd.moved = Math.abs(snapped) >= 1.0;
-    const len = Math.max(Math.abs(snapped), GRID);
-    this.ghost.rotation.y = sd.ry + (snapped < 0 ? Math.PI : 0);
-    this.ghost.position.set(sd.startX, sd.startY, sd.startZ);
-    this.ghost.scale.x = len / sd.baseSpan;
-    this.marker.position.set(sd.startX + ax * snapped, sd.startY + 0.012, sd.startZ + az * snapped);
-    this.marker.material.color.setHex(sd.moved ? 0x7dff8a : 0x6f8fa8);
+    const from = run.points[run.points.length - 1];
+    const s = this.snapSpanEnd(p, from, run.partId);
+    run.len = s.len;
+    run.ry = s.ry;
+    run.endX = s.x;
+    run.endZ = s.z;
+    run.moved = s.len >= 1.0;
+    this.ghost.rotation.y = s.ry;
+    this.ghost.position.set(from.x, from.y, from.z);
+    this.ghost.scale.x = Math.max(s.len, GRID) / run.baseSpan;
+    this.marker.position.set(s.x, from.y + 0.012, s.z);
+    this.marker.material.color.setHex(run.moved ? 0x7dff8a : 0x6f8fa8);
     this.marker.visible = true;
+  }
+
+  /**
+   * Зафиксировать сегмент линии: забор — одним модулем на всю длину,
+   * стена — кусками (глухая ~3 м, с проёмом ≤6 м), каждый со своей шириной.
+   */
+  async commitSpanSegment(from, to, ry, len, run) {
+    if (this.busy) { this.pendingSpanCommit = { from, to, ry, len, run }; return; }
+    this.busy = true;
+    try {
+      if (run.partId === 'fence') {
+        const sw = run.sectionWidth || 2;
+        const sections = Math.max(1, Math.round(len / sw));
+        const opts = {
+          ...(this.brushOpts || {}),
+          sections,
+          sectionWidth: len / sections,
+          startPost: (from.kind === 'neighbor' || from.kind === 'opening' || from.kind === 'corner')
+            ? false : (this.brushOpts && this.brushOpts.startPost),
+        };
+        const entry = await this.addModule('fence', from.x, from.y, from.z, ry, opts);
+        if (entry) this.chainPlaced = true;
+      } else if (run.partId === 'bld-wall') {
+        const variant = this.brushOpts && this.brushOpts.variant;
+        const target = (variant === 'door' || variant === 'window') ? 6 : 3;
+        const n = Math.max(1, Math.round(len / target));
+        const piece = len / n;
+        const ax = Math.cos(ry);
+        const az = -Math.sin(ry);
+        for (let i = 0; i < n; i++) {
+          const opts = { ...(this.brushOpts || {}), width: piece };
+          const entry = await this.addModule('bld-wall',
+            from.x + ax * piece * i, from.y, from.z + az * piece * i, ry, opts);
+          if (entry) this.chainPlaced = true;
+        }
+      }
+    } catch (err) {
+      console.error('span segment', err);
+    } finally {
+      this.busy = false;
+      const pc = this.pendingSpanCommit;
+      this.pendingSpanCommit = null;
+      if (pc) this.commitSpanSegment(pc.from, pc.to, pc.ry, pc.len, pc.run);
+    }
+  }
+
+  /** Завершить линию: дождаться достройки сегментов и закоммитить всю линию одним undo. */
+  async finishSpanRun() {
+    const run = this.spanRun;
+    if (!run) return;
+    this.spanRun = null;
+    this.resetGhostScale();
+    const t0 = Date.now();
+    while (this.busy && Date.now() - t0 < 3000) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    if (this.pendingSpanCommit) {
+      const pc = this.pendingSpanCommit;
+      this.pendingSpanCommit = null;
+      await this.commitSpanSegment(pc.from, pc.to, pc.ry, pc.len, pc.run);
+    }
+    if (this.chainPre !== null) {
+      if (this.chainPlaced) this._commit(this.chainPre);
+      this.chainPre = null;
+      this.chainPlaced = false;
+    }
+    this.updateGhost();
   }
 
   /* ---------------------------------------------------------- мышь -- */
@@ -591,17 +719,47 @@ export class Constructor {
 
     if (this.brushId) {
       this.updateGhost();
+      const isSpan = (this.brushId === 'fence' || this.brushId === 'bld-wall') && this.ghost;
+      if (isSpan && this.spanRun) {
+        // клик по углу: фиксируем текущий сегмент и начинаем следующий;
+        // клик по текущей точке (сегмент не вытянут) — конец линии
+        this.updateSpanPreview(e);
+        const run = this.spanRun;
+        if (run.moved) {
+          const from = run.points[run.points.length - 1];
+          const to = { x: run.endX, y: from.y, z: run.endZ, kind: 'corner' };
+          run.points.push(to);
+          run.segIndex++;
+          const len = run.len;
+          const ry = run.ry;
+          run.moved = false;
+          run.len = 0;
+          run.held = true;
+          this.commitSpanSegment(from, to, ry, len, run);
+        } else {
+          this.finishSpanRun();
+        }
+        return;
+      }
       // начало возможной цепочки: снимок один, коммит — на отпускании кнопки
       this.chainPre = this.snapshot();
       this.chainPlaced = false;
-      if (this.brushId === 'fence' && this.ghost) {
-        // забор: не ставим сразу, а начинаем drag-пролёт от этой точки
+      if (isSpan) {
+        // забор / стена: не ставим сразу, а начинаем линию от этой точки
         const bw = (this.brushOpts && this.brushOpts.sectionWidth) || 2;
-        this.spanDrag = {
-          startX: this.ghost.position.x, startY: this.ghost.position.y, startZ: this.ghost.position.z,
-          ry: this.ghost.rotation.y, kind: this.lastSnapKind,
-          baseSpan: ((this.brushOpts && this.brushOpts.sections) || 1) * bw,
-          sectionWidth: bw, moved: false, len: 0,
+        this.spanRun = {
+          partId: this.brushId,
+          points: [{
+            x: this.ghost.position.x, y: this.ghost.position.y, z: this.ghost.position.z,
+            kind: this.lastSnapKind,
+          }],
+          held: true, moved: false, len: 0, ry: this.ghost.rotation.y,
+          endX: this.ghost.position.x, endZ: this.ghost.position.z,
+          segIndex: 0,
+          baseSpan: this.brushId === 'fence'
+            ? ((this.brushOpts && this.brushOpts.sections) || 1) * bw
+            : ((this.brushOpts && this.brushOpts.width) || 3),
+          sectionWidth: bw,
         };
         this.clearSnapDots();
         return;
@@ -655,7 +813,7 @@ export class Constructor {
       return;
     }
 
-    if (this.spanDrag) {
+    if (this.spanRun) {
       this.updateSpanPreview(e);
       return;
     }
@@ -668,34 +826,20 @@ export class Constructor {
   }
 
   async onPointerUp() {
-    if (this.spanDrag) {
-      const sd = this.spanDrag;
-      this.spanDrag = null;
-      this.resetGhostScale();
-      if (this.brushId === 'fence') {
-        if (sd.moved) {
-          // один длинный пролёт: секций — по длине, ширина секции — точная под длину
-          const len = Math.abs(sd.len);
-          const sections = Math.max(1, Math.round(len / sd.sectionWidth));
-          const opts = {
-            ...(this.brushOpts || {}),
-            sections,
-            sectionWidth: len / sections,
-            // старт от существующей опоры — без двойного столба в стыке
-            startPost: (sd.kind === 'neighbor' || sd.kind === 'opening') ? false : (this.brushOpts && this.brushOpts.startPost),
-          };
-          const ry = sd.ry + (sd.len < 0 ? Math.PI : 0);
-          this.busy = true;
-          try {
-            const entry = await this.addModule('fence', sd.startX, sd.startY, sd.startZ, ry, opts);
-            if (entry) this.chainPlaced = true;
-          } finally {
-            this.busy = false;
-          }
-        } else {
-          this.updateGhost();
-          await this.place(false);
-        }
+    if (this.spanRun && this.spanRun.held) {
+      const run = this.spanRun;
+      if (run.moved) {
+        // drag-завершение: последний сегмент — и линию закрываем (коммит цепочки — ниже)
+        const from = run.points[run.points.length - 1];
+        const to = { x: run.endX, y: from.y, z: run.endZ, kind: 'corner' };
+        const len = run.len;
+        const ry = run.ry;
+        this.spanRun = null;
+        this.resetGhostScale();
+        await this.commitSpanSegment(from, to, ry, len, run);
+      } else {
+        // простой клик без движения: линия остаётся активной в ожидании следующего клика
+        run.held = false;
       }
     }
     if (this.drag || this.pending) {
@@ -732,8 +876,7 @@ export class Constructor {
     }
 
     if (e.key === 'Escape') {
-      this.spanDrag = null;
-      this.resetGhostScale();
+      if (this.spanRun) { this.finishSpanRun(); return; }   // закрыть линию, кисть не снимать
       this.chainPre = null;
       this.chainPlaced = false;
       if (this.brushId) this.setBrush(null);
