@@ -37,7 +37,7 @@ export class Constructor {
    * @param {(id:string, opts?:object)=>object} [o.hooks] точки стыковки партии
    * @param {(self:Constructor)=>void} [o.onChange]
    */
-  constructor({ scene, camera, controls, canvas, build, captureOpts, hooks, onChange }) {
+  constructor({ scene, camera, controls, canvas, build, captureOpts, hooks, onChange, onRectPreview }) {
     this.scene = scene;
     this.camera = camera;
     this.controls = controls;
@@ -46,6 +46,7 @@ export class Constructor {
     this.captureOpts = captureOpts || null;
     this.hooks = hooks || null;
     this.onChange = onChange || (() => {});
+    this.onRectPreview = onRectPreview || null;
 
     this.enabled = false;
     this.entries = [];
@@ -115,6 +116,16 @@ export class Constructor {
     this.chainActive = false;    // цепочка живёт только внутри одного canvas-pointerdown…pointerup
     this.spanRun = null;         // линия пролёта (забор/стена): {partId,points,held,moved,...}
     this.pendingSpanCommit = null;
+    this.rectDrag = null;        // заливка прямоугольника (пол/кровля)
+    this.pendingRectFill = null;
+    this.rectPreview = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x5ad2ff, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    this.rectPreview.renderOrder = 997;
+    this.rectPreview.visible = false;
+    this.rectPreview.raycast = () => {};
+    scene.add(this.rectPreview);
     this.slideTarget = null;     // окно/дверь едет по глухой стене: {entry,offsetX,ry,socket:{x,y,z}}
     this.lastSnapKind = 'grid';  // тип фиксации последнего снапа призрака
 
@@ -274,6 +285,9 @@ export class Constructor {
     const token = this.brushToken;
     this.spanRun = null;
     this.pendingSpanCommit = null;
+    this.rectDrag = null;
+    this.pendingRectFill = null;
+    this.hideRectPreview();
     this.chainActive = false;
     this.clearGhost();
     this.brushId = partId || null;
@@ -623,7 +637,112 @@ export class Constructor {
   }
 
   resetGhostScale() {
-    if (this.ghost) this.ghost.scale.x = 1;
+    if (this.ghost) this.ghost.scale.set(1, 1, 1);
+  }
+
+  hideRectPreview() {
+    if (this.rectPreview) this.rectPreview.visible = false;
+  }
+
+  /** Превью прямоугольника заливки: плоскость + растянутый призрак + маркер в дальнем углу. */
+  updateRectPreview(e) {
+    const run = this.rectDrag;
+    if (!run || !this.ghost) return;
+    const p = this.groundPoint(e);
+    if (!p) return;
+    let ex = Math.round(p.x / GRID) * GRID;
+    let ez = Math.round(p.z / GRID) * GRID;
+    for (const en of this.entries) {   // конец садится на существующие грани в радиусе 0.7 м
+      for (const cand of [en.box.min.x, en.box.max.x]) if (Math.abs(cand - ex) < 0.7) ex = cand;
+      for (const cand of [en.box.min.z, en.box.max.z]) if (Math.abs(cand - ez) < 0.7) ez = cand;
+    }
+    run.endX = ex;
+    run.endZ = ez;
+    run.x0 = Math.min(run.startX, ex);
+    run.x1 = Math.max(run.startX, ex);
+    run.z0 = Math.min(run.startZ, ez);
+    run.z1 = Math.max(run.startZ, ez);
+    run.w = run.x1 - run.x0;
+    run.d = run.z1 - run.z0;
+    run.nx = Math.max(1, Math.round(run.w / run.tileW));
+    run.nz = Math.max(1, Math.round(run.d / run.tileD));
+    run.pieceW = run.w / run.nx;
+    run.pieceD = run.d / run.nz;
+    run.moved = run.w >= 1.0 && run.d >= 1.0;
+    this.rectPreview.position.set((run.x0 + run.x1) / 2, run.startY + 0.03, (run.z0 + run.z1) / 2);
+    this.rectPreview.scale.set(Math.max(run.w, 0.1), 1, Math.max(run.d, 0.1));
+    this.rectPreview.visible = true;
+    this.ghost.position.set(run.startX, run.startY, run.startZ);
+    this.ghost.rotation.y = 0;
+    this.ghost.scale.set(Math.max(run.w, GRID) / run.tileW, 1, Math.max(run.d, GRID) / run.tileD);
+    this.marker.position.set(ex, run.startY + 0.012, ez);
+    this.marker.material.color.setHex(run.moved ? 0x7dff8a : 0x6f8fa8);
+    this.marker.visible = true;
+    if (this.onRectPreview) {
+      this.onRectPreview({ partId: run.partId, w: run.w, d: run.d, nx: run.nx, nz: run.nz, placed: 0, skipped: 0, done: false });
+    }
+  }
+
+  /** Залить прямоугольник плитами: нарезка под длину кусками ~tileW×tileD, занятые пропускаются. */
+  async fillRect(run) {
+    if (this.busy) { this.pendingRectFill = run; return; }
+    this.busy = true;
+    let placed = 0;
+    let skipped = 0;
+    try {
+      const isRoof = run.partId === 'bld-roof';
+      const th = isRoof ? 0 : ((this.brushOpts && this.brushOpts.thickness) || 0.25);
+      const bodyH = isRoof ? ((this.brushOpts && this.brushOpts.deckThickness) || 0.2) : 0;
+      for (let ix = 0; ix < run.nx; ix++) {
+        for (let iz = 0; iz < run.nz; iz++) {
+          const px = run.x0 + run.pieceW * ix;
+          const pz = run.z0 + run.pieceD * iz;
+          const box = new THREE.Box3(
+            new THREE.Vector3(px, run.startY - th, pz),
+            new THREE.Vector3(px + run.pieceW, run.startY + bodyH, pz + run.pieceD),
+          );
+          if (this.footprintOverlaps(box)) { skipped++; continue; }
+          const opts = { ...(this.brushOpts || {}), width: run.pieceW, depth: run.pieceD };
+          const entry = await this.addModule(run.partId, px, run.startY, pz, 0, opts);
+          if (entry) { placed++; this.chainPlaced = true; }
+        }
+      }
+    } catch (err) {
+      console.error('rect fill', err);
+    } finally {
+      this.busy = false;
+      if (this.onRectPreview) {
+        this.onRectPreview({ partId: run.partId, w: run.w, d: run.d, nx: run.nx, nz: run.nz, placed, skipped, done: true });
+      }
+      const pf = this.pendingRectFill;
+      this.pendingRectFill = null;
+      if (pf) {
+        this.fillRect(pf);
+      } else if (this.chainPre !== null) {
+        if (this.chainPlaced) this._commit(this.chainPre);
+        this.chainPre = null;
+        this.chainPlaced = false;
+      }
+    }
+  }
+
+  /** Завершить/отменить прямоугольник без заливки (коммит уже поставленных сегментов — если были). */
+  async finishRectRun() {
+    if (!this.rectDrag) return;
+    this.rectDrag = null;
+    this.hideRectPreview();
+    this.resetGhostScale();
+    const t0 = Date.now();
+    while (this.busy && Date.now() - t0 < 3000) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    if (this.pendingRectFill) {
+      const pf = this.pendingRectFill;
+      this.pendingRectFill = null;
+      await this.fillRect(pf);
+    }
+    if (this.onRectPreview) this.onRectPreview(null);
+    this.updateGhost();
   }
 
   /**
@@ -814,6 +933,21 @@ export class Constructor {
       this.chainActive = true;
       this.updateGhost();
       const isSpan = this.brushId === 'fence' || this.brushId === 'bld-wall';
+      const isRect = this.brushId === 'bld-floor' || this.brushId === 'bld-roof';
+      if (isRect && this.rectDrag) {
+        // второй клик по углу: заливаем прямоугольник; клик по старту — отмена
+        this.updateRectPreview(e);
+        const run = this.rectDrag;
+        if (run.moved) {
+          this.rectDrag = null;
+          this.hideRectPreview();
+          this.resetGhostScale();
+          this.fillRect(run);
+        } else {
+          this.finishRectRun();
+        }
+        return;
+      }
       if (isSpan && this.spanRun) {
         // клик по углу: фиксируем текущий сегмент и начинаем следующий;
         // клик по текущей точке (сегмент не вытянут) — конец линии
@@ -838,6 +972,29 @@ export class Constructor {
       // начало возможной цепочки: снимок один, коммит — на отпускании кнопки
       this.chainPre = this.snapshot();
       this.chainPlaced = false;
+      if (isRect) {
+        // пол/кровля: не ставим сразу, а начинаем прямоугольник от этой точки
+        let startPt;
+        if (this.ghost) {
+          startPt = { x: this.ghost.position.x, y: this.ghost.position.y, z: this.ghost.position.z };
+        } else {
+          const p = this.groundPoint(e);
+          if (!p) { this.chainPre = null; return; }
+          startPt = { x: Math.round(p.x / GRID) * GRID, y: 0, z: Math.round(p.z / GRID) * GRID };
+        }
+        this.rectDrag = {
+          partId: this.brushId,
+          startX: startPt.x, startY: startPt.y, startZ: startPt.z,
+          endX: startPt.x, endZ: startPt.z,
+          x0: startPt.x, x1: startPt.x, z0: startPt.z, z1: startPt.z,
+          w: 0, d: 0, nx: 1, nz: 1, pieceW: 1, pieceD: 1,
+          tileW: (this.brushOpts && this.brushOpts.width) || 3,
+          tileD: (this.brushOpts && this.brushOpts.depth) || 3,
+          held: true, moved: false,
+        };
+        this.clearSnapDots();
+        return;
+      }
       if (isSpan) {
         // забор / стена: не ставим сразу, а начинаем линию от этой точки.
         // Призрак мог ещё строиться (первая загрузка) — тогда стартуем от точки под курсором.
@@ -918,6 +1075,11 @@ export class Constructor {
       return;
     }
 
+    if (this.rectDrag) {
+      this.updateRectPreview(e);
+      return;
+    }
+
     if (this.spanRun) {
       this.updateSpanPreview(e);
       return;
@@ -932,6 +1094,17 @@ export class Constructor {
 
   async onPointerUp() {
     this.chainActive = false;
+    if (this.rectDrag && this.rectDrag.held) {
+      const run = this.rectDrag;
+      if (run.moved) {
+        this.rectDrag = null;
+        this.hideRectPreview();
+        this.resetGhostScale();
+        await this.fillRect(run);
+      } else {
+        run.held = false;   // клик без движения — ждём второй клик по углу
+      }
+    }
     if (this.spanRun && this.spanRun.held) {
       const run = this.spanRun;
       if (run.moved) {
@@ -983,6 +1156,7 @@ export class Constructor {
 
     if (e.key === 'Escape') {
       this.chainActive = false;
+      if (this.rectDrag) { this.finishRectRun(); return; }
       if (this.spanRun) { this.finishSpanRun(); return; }   // закрыть линию, кисть не снимать
       this.chainPre = null;
       this.chainPlaced = false;

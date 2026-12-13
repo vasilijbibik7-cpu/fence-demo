@@ -469,6 +469,7 @@ const constructor = new Constructor({
   // точки стыковки: окно/дверь притягиваются ровно в проём стены
   hooks: (partId, opts) => hooksFor(partId, opts),
   onChange: () => updateBuildHud(),
+  onRectPreview: (info) => onRectPreviewInfo(info),
 });
 constructor.setEnabled(false);
 
@@ -1227,6 +1228,22 @@ function renderTrayCats() {
   }
 }
 
+let rectTextTimer = 0;
+/** Текст трея во время заливки прямоугольника: превью («9 плит · 9×6 м»), итог — «Готово: N плит». */
+function onRectPreviewInfo(info) {
+  const el = $('tray-selected');
+  if (!el) return;
+  clearTimeout(rectTextTimer);
+  if (!info) { updateTraySelected(); return; }
+  if (info.done) {
+    const skipped = info.skipped ? ` · пропущено занятых: ${info.skipped}` : '';
+    el.textContent = `Готово: ${info.placed} плит · ${info.w.toFixed(1)}×${info.d.toFixed(1)} м${skipped}`;
+    rectTextTimer = setTimeout(updateTraySelected, 2500);
+  } else {
+    el.textContent = `${partById(info.partId).label}: ${info.nx * info.nz} плит · ${info.w.toFixed(1)}×${info.d.toFixed(1)} м`;
+  }
+}
+
 function updateTraySelected() {
   const el = $('tray-selected');
   if (!el) return;
@@ -1241,7 +1258,9 @@ function updateTraySelected() {
     : '';
   dim.textContent = ` · ${part.id}${variant} — ` + ((part.id === 'fence' || part.id === 'bld-wall')
     ? 'линией: клик-клик по углам или зажал и потянул'
-    : 'клик, тяните или ведите цепочку');
+    : (part.id === 'bld-floor' || part.id === 'bld-roof')
+      ? 'прямоугольник: зажал и потянул или клик-клик по углам'
+      : 'клик, тяните или ведите цепочку');
   el.append(name, dim);
 }
 
