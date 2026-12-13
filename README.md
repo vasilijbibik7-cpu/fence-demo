@@ -1,10 +1,15 @@
-# fence-demo — MetalParts: parametric metalwork kit-of-parts (three.js → Unity)
+# fence-demo — MetalParts: parametric building kit (three.js → Unity)
 
 MetalParts is a library of parametric metal structures — kit-of-parts that
 snap together like a construction set: fences, gates and sliding gates,
 lattice walls, terrace railings, frames, pergolas, trusses, stairs,
 shelters, racks, bollards and benches. It is built with three.js and uses
 real PBR textures from ambientCG (CC0).
+
+The Constructor focuses on houses of arbitrary geometry: walls follow any
+angle with magnetic endpoints, enclosed rooms are detected from the wall
+graph and filled with floors in one click, and windows/doors slide along
+blank walls, creating real openings where you place them.
 
 Parts export to Unity as OBJ/GLB, or as a ready-made `Assets/MetalParts/`
 package with PBR maps, a `catalog.json`, and a C# editor script that assigns
@@ -28,12 +33,17 @@ Common commands: `npm test` — parts smoke test, `npm run lint` — ESLint,
 
 ---
 
-# fence-demo — MetalParts: библиотека металлоконструкций (three.js → Unity)
+# fence-demo — MetalParts: параметрический конструктор зданий (three.js → Unity)
 
 Библиотека параметрических металлоконструкций — «партии» (kit-of-parts), которые
 собираются как конструктор: забор, калитки и ворота, стена-решётка, ограждение
 террасы, каркасы, перголы, фермы, лестницы, навесы, стеллажи, болларды, скамейки.
 Собрано на three.js, текстуры — реальные PBR-карты с ambientCG (CC0).
+
+Конструктор фокусируется на зданиях произвольной геометрии: стены идут линиями
+под любым углом с магнитными стыками торцов, комнаты находятся по графу стен
+и заливаются полами одним кликом, а окна и двери вставляются сдвигом по глухой
+стене, создавая настоящий проём в месте установки.
 Выгружается в Unity как OBJ/GLB + готовый пакет `Assets/MetalParts/` с PBR-картами,
 `catalog.json` и C#-скриптом, который сам расставит текстуры по материалам URP/HDRP.
 
