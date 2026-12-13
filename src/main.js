@@ -51,6 +51,12 @@ const state = {
 };
 
 let panelCollapsed = false;      // панель свёрнута (см. setPanelCollapsed внизу)
+let rectTextTimer = 0;           // таймер возврата текста трея после превью заливки (рано: колбэки конструктора срабатывают при init)
+let trayCat = null;              // категория трея; null — выбрать по умолчанию при первом рендере
+let trayFilterText = '';
+let trayPresetOpts = null;       // opts пресета выбранной плитки (стены дома), null — обычные параметры
+let trayPresetKey = null;        // ключ выбранной плитки трея (для подсветки)
+let restyleTimer = 0;            // дебаунс перекраски конструктора
 
 /* --------------------------------------------------------- сохранение -- */
 
@@ -475,7 +481,6 @@ const constructor = new Constructor({
 });
 constructor.setEnabled(false);
 
-let restyleTimer = 0;
 function scheduleRestyle() {
   clearTimeout(restyleTimer);
   restyleTimer = setTimeout(() => {
@@ -1173,11 +1178,6 @@ const GAME_CATS = [
   { id: 'Здания · высотки', icon: '🏙️', label: 'Высотки' },
   { id: 'Инженерия', icon: '🔧', label: 'Инженерия' },
 ];
-let trayCat = null;              // категория трея; null — выбрать по умолчанию при первом рендере
-let trayFilterText = '';
-let trayPresetOpts = null;       // opts пресета выбранной плитки (стены дома), null — обычные параметры
-let trayPresetKey = null;        // ключ выбранной плитки трея (для подсветки)
-
 function trayPartsForCat(id) {
   const byId = (pid) => PARTS.find((p) => p.id === pid);
   const asItem = (p) => ({ part: p, partId: p.id, label: p.label, opts: null, key: p.id });
@@ -1230,7 +1230,6 @@ function renderTrayCats() {
   }
 }
 
-let rectTextTimer = 0;
 /** Текст трея во время заливки прямоугольника: превью («9 плит · 9×6 м»), итог — «Готово: N плит». */
 function onRectPreviewInfo(info) {
   const el = $('tray-selected');
