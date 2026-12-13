@@ -49,6 +49,8 @@ const state = {
   mode: 'view',                  // view — осмотр партии, build — конструктор сцены
 };
 
+let panelCollapsed = false;      // панель свёрнута (см. setPanelCollapsed внизу)
+
 /** Параметры активной партии: её собственные + общие (материалы, тайлинг). */
 function partOptions(panelMode) {
   return {
@@ -270,13 +272,26 @@ let paramsEntry = null;
 let paramPre = null;
 let listSig = '';        // сигнатура для перерисовки списка модулей сцены
 
+// Перестройка по слайдеру: отложено (60 мс) и с порядковым номером —
+// устаревшие пересборки не затирают свежие, в отличие от голого rebuild() на каждый тик.
+let rebuildSeq = 0;
+let rebuildTimer = 0;
+function scheduleRebuild() {
+  clearTimeout(rebuildTimer);
+  rebuildTimer = setTimeout(() => { rebuildTimer = 0; rebuild(); }, 60);
+}
+
 async function rebuild() {
+  clearTimeout(rebuildTimer);
+  rebuildTimer = 0;
   // в конструкторе отдельный модуль скрыт — перекрашиваем только расставленные
   if (state.mode === 'build') {
     scheduleRestyle();
     return;
   }
+  const seq = ++rebuildSeq;
   const mats = await materialsFor();
+  if (seq !== rebuildSeq) return;   // пришла более свежая перестройка
   if (current) {
     scene.remove(current);
     disposeGroup(current);
@@ -399,6 +414,11 @@ function updateBuildHud() {
   updateBuildList();
   const n = constructor.count;
   const sel = constructor.selected;
+  // действия с выбранным модулем без выбора бессмысленны — гасим заранее
+  for (const id of ['build-rot-l', 'build-rot-r', 'build-up', 'build-down', 'build-dup', 'build-del']) {
+    const b = $(id);
+    if (b) b.disabled = !sel;
+  }
   let html = `Модулей: <b>${n}</b>`;
   if (sel) {
     const st = sel.group.userData.stats || { meshes: 0, tris: 0 };
@@ -445,6 +465,7 @@ function buildSelectedParams() {
   const commitIfPending = () => {
     if (paramPre !== null) { constructor._commit(paramPre); paramPre = null; }
   };
+  let resetEntryBtn = null;   // кнопка сброса — создаётся после контролов
 
   for (const c of part.controls) {
     const row = document.createElement('div');
@@ -457,9 +478,11 @@ function buildSelectedParams() {
       input.type = 'checkbox';
       input.checked = !!entry.opts[c.key];
       input.style.width = 'auto';
+      input.setAttribute('aria-label', c.label);
       input.addEventListener('change', () => {
         if (paramPre === null) paramPre = constructor.snapshot();
         entry.opts[c.key] = input.checked;
+        if (resetEntryBtn) resetEntryBtn.disabled = false;
         commitIfPending();
         constructor.rebuildEntry(entry);
       });
@@ -473,10 +496,12 @@ function buildSelectedParams() {
       const sel = document.createElement('select');
       sel.innerHTML = c.options.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
       sel.value = String(entry.opts[c.key]);
+      sel.setAttribute('aria-label', c.label);
       sel.addEventListener('change', () => {
         if (paramPre === null) paramPre = constructor.snapshot();
         const num = Number(sel.value);
         entry.opts[c.key] = Number.isNaN(num) ? sel.value : num;
+        if (resetEntryBtn) resetEntryBtn.disabled = false;
         commitIfPending();
         constructor.rebuildEntry(entry);
       });
@@ -485,22 +510,47 @@ function buildSelectedParams() {
       continue;
     }
 
-    // range: пока тянут — живая пересборка; на отпускании — один шаг истории
-    row.innerHTML = `<label>${c.label}</label><span class="val">${fmt(entry.opts[c.key])}</span>`;
+    // range + числовой инпут: пока тянут — живая пересборка; на отпускании — один шаг истории
+    row.innerHTML = `<label>${c.label}</label>`;
     const input = document.createElement('input');
     input.type = 'range';
     input.min = c.min; input.max = c.max; input.step = c.step; input.value = entry.opts[c.key];
+    input.setAttribute('aria-label', c.label);
+    const num = makeNumInput(c, fmt, () => entry.opts[c.key], (v) => {
+      if (paramPre === null) paramPre = constructor.snapshot();
+      entry.opts[c.key] = v;
+      input.value = v;
+      if (resetEntryBtn) resetEntryBtn.disabled = false;
+      commitIfPending();
+      constructor.rebuildEntry(entry);
+    });
+    row.appendChild(num);
     input.addEventListener('input', () => {
       if (paramPre === null) paramPre = constructor.snapshot();
       const v = parseFloat(input.value);
       entry.opts[c.key] = v;
-      row.querySelector('.val').textContent = fmt(v);
+      num.value = fmt(v);
+      if (resetEntryBtn) resetEntryBtn.disabled = false;
       constructor.requestRebuild(entry);
     });
     input.addEventListener('change', () => commitIfPending());
     box.appendChild(row);
     box.appendChild(input);
   }
+
+  resetEntryBtn = document.createElement('button');
+  resetEntryBtn.textContent = '↺ Сбросить параметры';
+  resetEntryBtn.style.marginTop = '8px';
+  resetEntryBtn.style.width = '100%';
+  resetEntryBtn.disabled = optsAtDefaults(entry.part, entry.opts);
+  resetEntryBtn.onclick = () => {
+    if (paramPre === null) paramPre = constructor.snapshot();
+    entry.opts = partDefaultsFilled(entry.part);
+    commitIfPending();
+    constructor.rebuildEntry(entry);
+    buildSelectedParams();
+  };
+  box.appendChild(resetEntryBtn);
 
   const note = document.createElement('p');
   note.className = 'note';
@@ -552,6 +602,16 @@ const BUILD_HINT = '<kbd>ЛКМ</kbd> поставить / тащить · <kbd>
   + '<kbd>F</kbd> фокус · <kbd>Alt</kbd> без привязки · '
   + '<kbd>Delete</kbd> удалить · <kbd>Esc</kbd> отмена · <kbd>ПКМ</kbd> камера';
 
+let hintTimer = 0;
+/** Показать подсказку и приглушить через 12 с (наведение вернёт полную яркость). */
+function pokeHint() {
+  const h = $('hint');
+  if (!h) return;
+  h.classList.remove('faded');
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => h.classList.add('faded'), 12000);
+}
+
 /** Переключение «Библиотека ↔ Конструктор». */
 function setMode(mode) {
   if (mode === state.mode) return;
@@ -566,6 +626,7 @@ function setMode(mode) {
   $('mode-build').classList.toggle('on', build);
   $('mode-note').hidden = !build;
   $('hint').innerHTML = build ? BUILD_HINT : VIEW_HINT;
+  pokeHint();
 
   constructor.setEnabled(build);
   if (build) {
@@ -594,6 +655,42 @@ function applySceneSun() {
 
 /* ------------------------------------------------------------------ UI -- */
 
+/** Дефолты партии с досыпанными значениями по controls (initialPartState). */
+function partDefaultsFilled(partId) {
+  return { ...partById(partId).defaults, ...initialPartState()[partId] };
+}
+
+/** Совпадают ли значения по всем controls партии с дефолтами. */
+function optsAtDefaults(partId, opts) {
+  if (!opts) return true;
+  const d = partDefaultsFilled(partId);
+  return partById(partId).controls.every((c) => String(opts[c.key]) === String(d[c.key]));
+}
+
+/**
+ * Числовой инпут рядом со слайдером: точный ввод вместо ползания по range.
+ * onValue(v) вызывается с клампнутым и округлённым до шага значением.
+ */
+function makeNumInput(c, fmt, getValue, onValue) {
+  const num = document.createElement('input');
+  num.type = 'number';
+  num.className = 'num';
+  num.min = c.min; num.max = c.max; num.step = c.step;
+  num.value = fmt(getValue());
+  num.setAttribute('aria-label', c.label + ', значение');
+  num.title = 'Точное значение (Enter — применить)';
+  num.addEventListener('change', () => {
+    let v = parseFloat(num.value);
+    if (Number.isNaN(v)) { num.value = fmt(getValue()); return; }
+    v = Math.min(c.max, Math.max(c.min, v));
+    if (c.step) v = parseFloat((Math.round(v / c.step) * c.step).toFixed(6));
+    num.value = fmt(v);
+    onValue(v);
+  });
+  num.addEventListener('keydown', (e) => { if (e.key === 'Enter') num.blur(); });
+  return num;
+}
+
 /** Строит контролы активной партии по спецификации из реестра. */
 function buildControls() {
   const part = partById(state.part);
@@ -611,8 +708,10 @@ function buildControls() {
       input.type = 'checkbox';
       input.checked = !!val;
       input.style.width = 'auto';
+      input.setAttribute('aria-label', c.label);
       input.addEventListener('change', () => {
         state.parts[state.part][c.key] = input.checked;
+        resetBtn.disabled = false;
         rebuild();
       });
       row.appendChild(input);
@@ -625,10 +724,12 @@ function buildControls() {
       const sel = document.createElement('select');
       sel.innerHTML = c.options.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
       sel.value = String(val);
+      sel.setAttribute('aria-label', c.label);
       sel.addEventListener('change', () => {
         const raw = sel.value;
         const num = Number(raw);
         state.parts[state.part][c.key] = Number.isNaN(num) ? raw : num;
+        resetBtn.disabled = false;
         rebuild();
       });
       row.appendChild(sel);
@@ -636,21 +737,43 @@ function buildControls() {
       continue;
     }
 
-    // range
+    // range + числовой инпут для точного значения
     const fmt = (v) => (c.fmt === 0 ? String(v) : v.toFixed(c.fmt ?? 2));
-    row.innerHTML = `<label>${c.label}</label><span class="val">${fmt(val)}</span>`;
+    row.innerHTML = `<label>${c.label}</label>`;
     const input = document.createElement('input');
     input.type = 'range';
     input.min = c.min; input.max = c.max; input.step = c.step; input.value = val;
+    input.setAttribute('aria-label', c.label);
+    const num = makeNumInput(c, fmt, () => state.parts[state.part][c.key], (v) => {
+      state.parts[state.part][c.key] = v;
+      input.value = v;
+      resetBtn.disabled = false;
+      scheduleRebuild();
+    });
+    row.appendChild(num);
     input.addEventListener('input', () => {
       const v = parseFloat(input.value);
       state.parts[state.part][c.key] = v;
-      row.querySelector('.val').textContent = fmt(v);
-      rebuild();
+      num.value = fmt(v);
+      resetBtn.disabled = false;
+      scheduleRebuild();
     });
     box.appendChild(row);
     box.appendChild(input);
   }
+
+  // сброс параметров партии к дефолтам реестра
+  const resetBtn = document.createElement('button');
+  resetBtn.textContent = '↺ Сбросить параметры';
+  resetBtn.style.marginTop = '8px';
+  resetBtn.style.width = '100%';
+  resetBtn.disabled = optsAtDefaults(state.part, state.parts[state.part]);
+  resetBtn.onclick = () => {
+    state.parts[state.part] = partDefaultsFilled(state.part);
+    buildControls();
+    rebuild();
+  };
+  box.appendChild(resetBtn);
 
   // ---- выбор текстур под конкретный модуль ----
   const slots = part.slots || [];
@@ -678,6 +801,7 @@ function buildControls() {
       sel.innerHTML = `<option value="">Общая: ${globalLabel}</option>`
         + sets.map((k) => `<option value="${k}">${TEXTURE_SETS[k].label}</option>`).join('');
       sel.value = ov[slot] || '';
+      sel.setAttribute('aria-label', info.label + ' (текстура модуля)');
       sel.addEventListener('change', () => {
         if (!state.overrides[state.part]) state.overrides[state.part] = {};
         if (sel.value) state.overrides[state.part][slot] = sel.value;
@@ -711,24 +835,37 @@ function buildControls() {
 function fillParts(filter = '') {
   fillGroupedSelect($('part'), filter);
   if ($('part').querySelector(`option[value="${state.part}"]`)) $('part').value = state.part;
+  updateSearchMeta('part-count', 'part-clear', filter);
 }
 
 /** Каталог конструктора — те же партии, сгруппированные по разделам. */
 function fillBuildCatalog(filter = '') {
   fillGroupedSelect($('build-part'), filter);
   if ($('build-part').querySelector(`option[value="${state.part}"]`)) $('build-part').value = state.part;
+  updateSearchMeta('build-count', 'build-clear-filter', filter);
+}
+
+/** Сколько партий находит фильтр +meta-строка под поиском (счётчик и кнопка сброса). */
+function updateSearchMeta(countId, clearId, filter) {
+  const q = (filter || '').trim().toLowerCase();
+  const n = PARTS.filter((p) => !q || `${p.label} ${p.id}`.toLowerCase().includes(q)).length;
+  const cnt = $(countId);
+  if (cnt) cnt.textContent = !q ? '' : (n ? `${n} из ${PARTS.length}` : 'ничего не найдено');
+  const clr = $(clearId);
+  if (clr) clr.hidden = !q;
 }
 
 /** Селект партий с optgroup по разделам и фильтром по названию/id. */
 function fillGroupedSelect(el, filter) {
   const q = filter.trim().toLowerCase();
-  el.innerHTML = partGroups().map((gr) => {
+  const html = partGroups().map((gr) => {
     const opts = PARTS.filter((p) => p.group === gr)
       .filter((p) => !q || `${p.label} ${p.id}`.toLowerCase().includes(q))
       .map((p) => `<option value="${p.id}">${p.label}</option>`)
       .join('');
     return opts ? `<optgroup label="${gr}">${opts}</optgroup>` : '';
   }).join('');
+  el.innerHTML = html || '<option value="" disabled>ничего не найдено</option>';
 }
 
 function fillSelect(id, keys, labels) {
@@ -848,7 +985,7 @@ for (const [id, key] of [['grate-tile', 'grateTile'], ['frame-tile', 'frameTile'
   el.addEventListener('input', () => {
     state.common[key] = parseFloat(el.value);
     $(id + '-val').textContent = state.common[key].toFixed(2) + ' м';
-    rebuild();
+    scheduleRebuild();
   });
   $(id + '-val').textContent = state.common[key].toFixed(2) + ' м';
 }
@@ -946,7 +1083,7 @@ const PANEL_WIDTH = 424;
 function applyViewOffset() {
   const w = innerWidth, h = innerHeight;
   camera.aspect = w / h;
-  if (w > 900) camera.setViewOffset(w, h, -PANEL_WIDTH / 2, 0, w, h);
+  if (!panelCollapsed && w > 900) camera.setViewOffset(w, h, -PANEL_WIDTH / 2, 0, w, h);
   else camera.clearViewOffset();
   camera.updateProjectionMatrix();
 }
@@ -1000,6 +1137,44 @@ $('btn-shot').onclick = async () => {
 
 $('part-filter').addEventListener('input', (e) => fillParts(e.target.value));
 $('build-part-filter').addEventListener('input', (e) => fillBuildCatalog(e.target.value));
+
+$('part-clear').addEventListener('click', () => {
+  $('part-filter').value = '';
+  fillParts('');
+  $('part-filter').focus();
+});
+$('build-clear-filter').addEventListener('click', () => {
+  $('build-part-filter').value = '';
+  fillBuildCatalog('');
+  $('build-part-filter').focus();
+});
+
+/* ------------------------------------------------ сворачивание панели -- */
+
+function setPanelCollapsed(collapsed, save = true) {
+  panelCollapsed = collapsed;
+  const panel = $('panel');
+  panel.classList.toggle('collapsed', collapsed);
+  panel.setAttribute('aria-hidden', collapsed ? 'true' : 'false');
+  panel.inert = collapsed;
+  $('panel-open').hidden = !collapsed;
+  if (save) {
+    try { localStorage.setItem('metalparts.panel', collapsed ? 'closed' : 'open'); } catch { /* localStorage недоступен */ }
+  }
+  applyViewOffset();
+}
+$('panel-toggle').addEventListener('click', () => setPanelCollapsed(true));
+$('panel-open').addEventListener('click', () => setPanelCollapsed(false));
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.code === 'KeyB') {
+    e.preventDefault();
+    setPanelCollapsed(!panelCollapsed);
+  }
+});
+try {
+  if (localStorage.getItem('metalparts.panel') === 'closed') setPanelCollapsed(true, false);
+} catch { /* localStorage недоступен — панель просто открыта */ }
+pokeHint();
 
 setupComposer();
 

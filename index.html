@@ -4,14 +4,30 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Металлоконструкции — библиотека партий three.js → Unity</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2312161c'/%3E%3Cg stroke='%238fd0ff' stroke-width='2.5'%3E%3Cpath d='M7 27V7M16 27V7M25 27V7M5 12h22M5 21h22'/%3E%3C/g%3E%3C/svg%3E">
 <style>
   html, body { margin:0; padding:0; overflow:hidden; height:100%; background:#11161c;
     font-family:'Segoe UI', Arial, sans-serif; touch-action:none; }
   #c { display:block; width:100%; height:100%; }
 
-  .panel { position:fixed; top:14px; left:14px; z-index:10; width:290px; padding:14px 16px 16px;
+  .panel { position:fixed; top:14px; left:14px; z-index:10; width:290px;
+    display:flex; flex-direction:column; overflow:hidden;
     color:#dfe6ec; background:rgba(18,23,29,.92); border:1px solid #3a4650; border-radius:12px;
-    box-shadow:0 10px 40px rgba(0,0,0,.55); font-size:13px; max-height:calc(100% - 28px); overflow:auto; }
+    box-shadow:0 10px 40px rgba(0,0,0,.55); font-size:13px; max-height:calc(100% - 28px);
+    transition:transform .25s ease; }
+  .panel.collapsed { transform:translateX(calc(-100% - 18px)); }
+  .panel-scroll { overflow-y:auto; flex:1 1 auto; min-height:0; padding:14px 16px 6px;
+    scrollbar-width:thin; scrollbar-color:#3a4650 transparent; }
+  .panel-scroll::-webkit-scrollbar { width:8px; }
+  .panel-scroll::-webkit-scrollbar-thumb { background:#3a4650; border-radius:4px; }
+  .panel-footer { flex:0 0 auto; padding:10px 16px 14px; border-top:1px solid #2a333c;
+    background:rgba(15,19,24,.97); }
+  .panel-footer h2 { margin-top:0; border-top:none; padding-top:0; }
+  .panel-head { display:flex; align-items:flex-start; gap:8px; }
+  .panel-head .titles { flex:1 1 auto; min-width:0; }
+  #panel-toggle { flex:0 0 auto; padding:3px 8px; font-size:15px; line-height:1.2; }
+  #panel-open { position:fixed; top:14px; left:14px; z-index:11; }
+  #panel-open[hidden] { display:none; }
   .panel h1 { margin:0 0 2px; font-size:15px; letter-spacing:.4px; color:#9fd3ff; }
   .panel .sub { margin:0 0 12px; font-size:11px; color:#7d8b97; }
   .panel h2 { margin:14px 0 6px; font-size:11px; text-transform:uppercase; letter-spacing:1px;
@@ -19,6 +35,19 @@
   .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:7px 0; }
   .row label { flex:0 0 auto; color:#b7c4ce; }
   .row .val { flex:0 0 62px; text-align:right; color:#ffd08a; font-variant-numeric:tabular-nums; }
+  input[type=text].search { width:100%; box-sizing:border-box; margin-bottom:2px;
+    background:#12181f; color:#dfe6ec; border:1px solid #3a4650; border-radius:6px;
+    padding:6px 8px; font-size:12px; outline:none; }
+  input[type=text].search:focus { border-color:#5aa9e6; }
+  input[type=text].search::placeholder { color:#61707d; }
+  .search-meta { display:flex; align-items:center; gap:6px; min-height:15px; margin:2px 0 4px;
+    font-size:10px; color:#5f7280; }
+  .search-clear { padding:1px 7px; font-size:10px; border-radius:5px; }
+  input[type=number].num { flex:0 0 68px; width:68px; background:#12181f; color:#ffd08a;
+    border:1px solid #3a4650; border-radius:6px; padding:3px 5px; font-size:12px;
+    text-align:right; font-variant-numeric:tabular-nums; outline:none; }
+  input[type=number].num:focus { border-color:#5aa9e6; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline:2px solid #5aa9e6; outline-offset:1px; }
   select, input[type=range] { width:100%; }
   select { background:#1c242c; color:#dfe6ec; border:1px solid #3a4650; border-radius:6px;
     padding:5px 7px; font-size:12px; }
@@ -33,6 +62,14 @@
   details#global-materials[open] > summary::before { content:'▾'; }
   details#global-materials > summary .hint { text-transform:none; letter-spacing:0; color:#4c5a66; }
   details#global-materials[open] > summary { margin-bottom:8px; }
+  details.collapsible { margin-top:14px; border-top:1px solid #2a333c; padding-top:10px; }
+  details.collapsible > summary { cursor:pointer; font-size:11px; text-transform:uppercase;
+    letter-spacing:1px; color:#5f7280; list-style:none; display:flex; gap:8px; align-items:center; }
+  details.collapsible > summary::-webkit-details-marker { display:none; }
+  details.collapsible > summary::before { content:'▸'; color:#5aa9e6; font-size:10px; }
+  details.collapsible[open] > summary::before { content:'▾'; }
+  details.collapsible > summary .hint { text-transform:none; letter-spacing:0; color:#4c5a66; }
+  details.collapsible[open] > summary { margin-bottom:8px; }
   button { font-size:12px; padding:9px 8px; cursor:pointer; color:#eaf2f8; border-radius:8px;
     border:1px solid #3d5668; background:linear-gradient(180deg,#2a3945,#1d272f); }
   button:hover { filter:brightness(1.22); border-color:#5aa9e6; }
@@ -65,7 +102,9 @@
   #hud b { color:#ffd08a; }
   #hint { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); z-index:10;
     color:#aebcc7; font-size:12px; background:rgba(18,23,29,.75); border:1px solid #333f49;
-    border-radius:9px; padding:7px 14px; }
+    border-radius:9px; padding:7px 14px; transition:opacity .6s ease; }
+  #hint.faded { opacity:.22; }
+  #hint.faded:hover { opacity:1; }
   kbd { background:#00000066; border:1px solid #5b6b78; border-radius:4px; padding:1px 6px; font-size:11px; }
 
   #busy { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:30;
@@ -84,9 +123,17 @@
 <body>
 <canvas id="c"></canvas>
 
-<div class="panel">
-  <h1>Металлоконструкции</h1>
-  <p class="sub">Библиотека партий three.js → сборка в Unity</p>
+<button id="panel-open" hidden title="Показать панель (Ctrl+B)">☰ Панель</button>
+
+<div class="panel" id="panel">
+  <div class="panel-scroll">
+  <div class="panel-head">
+    <div class="titles">
+      <h1>Металлоконструкции</h1>
+      <p class="sub">three.js → сборка в Unity</p>
+    </div>
+    <button id="panel-toggle" title="Свернуть панель (Ctrl+B)" aria-label="Свернуть панель">«</button>
+  </div>
 
   <div class="modebar">
     <button id="mode-view" class="on" title="Осмотр отдельного модуля">Библиотека</button>
@@ -95,9 +142,10 @@
 
   <div id="view-block">
   <h2>Объект</h2>
-  <input type="text" id="part-filter" placeholder="поиск модуля…" autocomplete="off"
-    style="width:100%; box-sizing:border-box; margin-bottom:6px">
-  <select id="part"></select>
+  <input type="text" id="part-filter" class="search" placeholder="поиск модуля…" autocomplete="off"
+    aria-label="Поиск модуля в библиотеке">
+  <div class="search-meta"><span id="part-count" aria-live="polite"></span><button type="button" id="part-clear" class="search-clear" hidden>✕ сброс</button></div>
+  <select id="part" aria-label="Объект"></select>
   <div class="btns" style="margin-top:8px">
     <button id="btn-fit">⤢ В фокус</button>
   </div>
@@ -107,7 +155,7 @@
 
   <div id="panel-mode-block">
     <div class="row" style="margin-top:8px"><label>Панель</label></div>
-    <select id="panel-mode">
+    <select id="panel-mode" aria-label="Панель: геометрия или альфа-текстура">
       <option value="geo">Геометрия — прутки (по умолчанию)</option>
       <option value="alpha">Альфа-текстура (лёгкая, для дальних планов)</option>
     </select>
@@ -116,9 +164,10 @@
 
   <div id="build-block" hidden>
     <h2>Каталог модулей</h2>
-    <input type="text" id="build-part-filter" placeholder="поиск модуля…" autocomplete="off"
-      style="width:100%; box-sizing:border-box; margin-bottom:6px">
-    <select id="build-part"></select>
+    <input type="text" id="build-part-filter" class="search" placeholder="поиск модуля…" autocomplete="off"
+      aria-label="Поиск модуля в конструкторе">
+    <div class="search-meta"><span id="build-count" aria-live="polite"></span><button type="button" id="build-clear-filter" class="search-clear" hidden>✕ сброс</button></div>
+    <select id="build-part" aria-label="Модуль для конструктора"></select>
     <div class="btns" style="margin-top:8px">
       <button id="build-add" class="primary">＋ Взять модуль</button>
     </div>
@@ -159,66 +208,73 @@
     <summary>Общие текстуры <span class="hint">для всех модулей</span></summary>
 
     <div class="row" style="margin-top:10px"><label>Решётка (альфа)</label></div>
-    <select id="grate-set"></select>
+    <select id="grate-set" aria-label="Решётка (альфа), общий набор"></select>
     <div class="row" style="margin-top:8px"><label>Каркас / прутки</label></div>
-    <select id="frame-set"></select>
+    <select id="frame-set" aria-label="Каркас, общий набор"></select>
     <div class="row" style="margin-top:10px">
       <label>Масштаб сетки</label><span class="val" id="grate-tile-val">0.80 м</span>
     </div>
-    <input type="range" id="grate-tile" min="0.3" max="2" step="0.05" value="0.8">
+    <input type="range" id="grate-tile" min="0.3" max="2" step="0.05" value="0.8" aria-label="Масштаб сетки">
     <div class="row"><label>Ячейка ≈</label><span class="val" id="cell">—</span></div>
     <div class="row"><label>Масштаб каркаса</label><span class="val" id="frame-tile-val">0.50 м</span></div>
-    <input type="range" id="frame-tile" min="0.15" max="1.5" step="0.05" value="0.5">
+    <input type="range" id="frame-tile" min="0.15" max="1.5" step="0.05" value="0.5" aria-label="Масштаб каркаса">
 
     <div id="building-block">
       <div class="row" style="margin-top:8px"><label>Фасад / поверхность</label></div>
-      <select id="surface-set"></select>
+      <select id="surface-set" aria-label="Фасад, общий набор"></select>
       <div class="row" style="margin-top:8px"><label>Металл конструкций</label></div>
-      <select id="metal-set"></select>
+      <select id="metal-set" aria-label="Металл конструкций, общий набор"></select>
       <div class="row" style="margin-top:8px"><label>Поликарбонат</label></div>
-      <select id="poly-set"></select>
+      <select id="poly-set" aria-label="Поликарбонат, общий набор"></select>
       <div class="row" style="margin-top:8px"><label>Пластик</label></div>
-      <select id="plastic-set"></select>
+      <select id="plastic-set" aria-label="Пластик, общий набор"></select>
       <div class="row" style="margin-top:8px"><label>Асфальт</label></div>
-      <select id="asphalt-set"></select>
+      <select id="asphalt-set" aria-label="Асфальт, общий набор"></select>
       <div class="row" style="margin-top:8px"><label>Стены комнат</label></div>
-      <select id="wall-set"></select>
+      <select id="wall-set" aria-label="Стены комнат, общий набор"></select>
       <div class="row" style="margin-top:8px"><label>Пол комнат</label></div>
-      <select id="floor-set"></select>
+      <select id="floor-set" aria-label="Пол комнат, общий набор"></select>
       <div class="row" style="margin-top:8px"><label>Цвет неона</label></div>
-      <select id="neon-color"></select>
+      <select id="neon-color" aria-label="Цвет неона"></select>
       <div class="row" style="margin-top:8px">
         <label>Свечение неона</label>
-        <input type="checkbox" id="bloom" checked style="width:auto">
+        <input type="checkbox" id="bloom" checked style="width:auto" aria-label="Свечение неона">
       </div>
       <div class="row"><label>Сила свечения</label><span class="val" id="bloom-strength-val">0.55</span></div>
-      <input type="range" id="bloom-strength" min="0" max="1.5" step="0.05" value="0.55">
+      <input type="range" id="bloom-strength" min="0" max="1.5" step="0.05" value="0.55" aria-label="Сила свечения неона">
     </div>
   </details>
 
-  <h2>Экспорт</h2>
-  <div class="btns">
-    <button id="btn-unity" class="primary">⬇ Unity-пакет (.zip)</button>
-    <button id="btn-obj">⬇ OBJ + текстуры</button>
-    <button id="btn-glb">⬇ GLB (с альфой)</button>
-    <button id="btn-config">⧉ Конфиг модуля</button>
-    <button id="btn-shot">📷 Скриншот PNG</button>
+  <details class="collapsible" id="export-info">
+    <summary>Об экспорте <span class="hint">что внутри файлов</span></summary>
+    <p class="note" style="margin-top:0">
+      Unity-пакет = <code>Assets/MetalParts/</code> с OBJ всех партий, PBR-текстурами
+      (Albedo / Normal / Mask), <code>catalog.json</code> и C#-скриптом
+      <code>MetalPartsSetup.cs</code>, который сам расставит карты по материалам URP/HDRP.
+    </p>
+    <p class="note">
+      Готовый пакет, собранный без браузера:<br>
+      <a id="link-unity" href="./export/metal-parts-unity-package.zip" download
+         style="color:#8fd0ff">⬇ export/metal-parts-unity-package.zip</a><br>
+      <span style="color:#64727e">собран: <code>node tools/build-unity-package.mjs</code></span>
+    </p>
+  </details>
+  </div><!-- /panel-scroll -->
+
+  <div class="panel-footer">
+    <h2>Экспорт</h2>
+    <p class="note" id="mode-note" hidden style="margin:0 0 8px">
+      В конструкторе экспортируется <b>вся сцена</b>: каждый модуль ляжет отдельным
+      <code>.obj</code> со своим смещением/поворотом и общим набором текстур.
+    </p>
+    <div class="btns">
+      <button id="btn-unity" class="primary">⬇ Unity-пакет (.zip)</button>
+      <button id="btn-obj">⬇ OBJ + текстуры</button>
+      <button id="btn-glb">⬇ GLB (с альфой)</button>
+      <button id="btn-config">⧉ Конфиг модуля</button>
+      <button id="btn-shot">📷 Скриншот PNG</button>
+    </div>
   </div>
-  <p class="note" id="mode-note" hidden>
-    В конструкторе экспортируется <b>вся сцена</b>: каждый модуль ляжет отдельным
-    <code>.obj</code> со своим смещением/поворотом и общим набором текстур.
-  </p>
-  <p class="note">
-    Unity-пакет = <code>Assets/MetalParts/</code> с OBJ всех партий, PBR-текстурами
-    (Albedo / Normal / Mask), <code>catalog.json</code> и C#-скриптом
-    <code>MetalPartsSetup.cs</code>, который сам расставит карты по материалам URP/HDRP.
-  </p>
-  <p class="note">
-    Готовый пакет, собранный без браузера:<br>
-    <a id="link-unity" href="./export/metal-parts-unity-package.zip" download
-       style="color:#8fd0ff">⬇ export/metal-parts-unity-package.zip</a><br>
-    <span style="color:#64727e">собран: <code>node tools/build-unity-package.mjs</code></span>
-  </p>
 </div>
 
 <div id="hud">
