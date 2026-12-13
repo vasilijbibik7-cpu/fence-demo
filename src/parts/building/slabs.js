@@ -92,6 +92,94 @@ export function createRoofModule(options = {}, materials) {
   return group;
 }
 
+export const GABLE_ROOF_DEFAULTS = {
+  width: 6.0,        // ширина по плану (вдоль конька), м
+  depth: 4.5,        // глубина по плану (поперёк конька), м
+  pitch: 1.8,        // высота конька над карнизом, м
+  overhang: 0.3,     // свес за периметр плана, м
+  type: 'gable',     // gable | mono | hip | pyramid
+};
+
+/** Призма крыши из треугольных граней: плоские нормали, UV по доминирующей оси грани. */
+function prismGeometry(faces, tile = 2) {
+  const positions = [];
+  const uvs = [];
+  for (const [a, b, c] of faces) {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const nx = uy * vz - uz * vy;
+    const ny = uz * vx - ux * vz;
+    const nz = ux * vy - uy * vx;
+    const anx = Math.abs(nx), any = Math.abs(ny), anz = Math.abs(nz);
+    for (const v of [a, b, c]) {
+      positions.push(v[0], v[1], v[2]);
+      if (any >= anx && any >= anz) uvs.push(v[0] / tile, v[2] / tile);
+      else if (anz >= anx) uvs.push(v[0] / tile, v[1] / tile);
+      else uvs.push(v[2] / tile, v[1] / tile);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Крыша разной формы одним модулем на план: origin в левом нижнем углу плана, карниз в y=0. */
+export function createGableRoofModule(options = {}, materials) {
+  const o = { ...GABLE_ROOF_DEFAULTS, ...options };
+  const group = new THREE.Group();
+  group.name = 'GableRoof';
+  const surf = materials.surface || materials.frame;
+  const metal = materials.metal || materials.frame;
+  const W = Math.max(0.5, o.width);
+  const D = Math.max(0.5, o.depth);
+  const oh = Math.max(0, o.overhang || 0);
+  const pitch = Math.max(0.1, o.pitch || 1.5);
+  const x0 = -oh, x1 = W + oh, z0 = -oh, z1 = D + oh;
+  const zm = D / 2;
+  const faces = [];
+  const quad = (a, b, c, d) => { faces.push([a, b, c], [a, c, d]); };
+  const bottom = [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]];
+  let ridge = null;
+  if (o.type === 'mono') {
+    quad([x0, pitch, z0], [x1, pitch, z0], [x1, 0, z1], [x0, 0, z1]);
+    faces.push([[x0, pitch, z0], [x0, 0, z1], [x0, 0, z0]]);
+    faces.push([[x1, pitch, z0], [x1, 0, z0], [x1, 0, z1]]);
+    ridge = { from: [x0, pitch, z0], to: [x1, pitch, z0] };
+  } else if (o.type === 'hip' || o.type === 'pyramid') {
+    const inset = o.type === 'pyramid' ? (x1 - x0) / 2 : Math.min((D + 2 * oh) / 2, (W + 2 * oh) / 2);
+    const r1 = [x0 + inset, pitch, zm];
+    const r2 = [x1 - inset, pitch, zm];
+    quad([x0, 0, z0], [x1, 0, z0], r2, r1);
+    quad([x1, 0, z1], [x0, 0, z1], r1, r2);
+    faces.push([[x0, 0, z0], [x0, 0, z1], r1]);
+    faces.push([[x1, 0, z1], [x1, 0, z0], r2]);
+    if (r1 !== r2 && Math.hypot(r2[0] - r1[0], r2[2] - r1[2]) > 0.01) ridge = { from: r1, to: r2 };
+  } else {
+    quad([x0, 0, z0], [x1, 0, z0], [x1, pitch, zm], [x0, pitch, zm]);
+    quad([x1, 0, z1], [x0, 0, z1], [x0, pitch, zm], [x1, pitch, zm]);
+    faces.push([[x0, 0, z0], [x0, 0, z1], [x0, pitch, zm]]);
+    faces.push([[x1, 0, z1], [x1, 0, z0], [x1, pitch, zm]]);
+    ridge = { from: [x0, pitch, zm], to: [x1, pitch, zm] };
+  }
+  quad(bottom[0], bottom[1], bottom[2], bottom[3]);
+  const mat = surf.clone();
+  mat.side = THREE.DoubleSide;
+  const mesh = new THREE.Mesh(prismGeometry(faces, 2), mat);
+  mesh.name = 'Roof';
+  group.add(mesh);
+  if (ridge) {
+    const len = Math.hypot(ridge.to[0] - ridge.from[0], ridge.to[1] - ridge.from[1], ridge.to[2] - ridge.from[2]);
+    if (len > 0.05) {
+      add(group, slab(len + 0.06, 0.09, 0.26, metal, 1), 'Ridge',
+        (ridge.from[0] + ridge.to[0]) / 2, pitch + 0.03, (ridge.from[2] + ridge.to[2]) / 2);
+    }
+  }
+  group.userData = { part: 'bld-gable-roof', options: o, stats: partStats(group) };
+  return group;
+}
+
 export const BALCONY_MODULE_DEFAULTS = {
   width: 2.4,       // ширина балкона, м
   depth: 1.2,       // глубина, м

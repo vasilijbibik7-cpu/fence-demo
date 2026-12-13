@@ -51,7 +51,14 @@ const state = {
 };
 
 let panelCollapsed = false;      // панель свёрнута (см. setPanelCollapsed внизу)
-let rectTextTimer = 0;           // таймер возврата текста трея после превью заливки (рано: колбэки конструктора срабатывают при init)
+let rectTextTimer = 0;
+/** Слово «плит» с русской плюрализацией, в английском — slab/slabs. */
+function slabWord(n) {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (getLang() !== 'ru') return n === 1 ? 'slab' : 'slabs';
+  return L(m10 === 1 && m100 !== 11 ? 'плита' : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) ? 'плиты' : 'плит');
+}           // таймер возврата текста трея после превью заливки (рано: колбэки конструктора срабатывают при init)
 let trayCat = null;              // категория трея; null — выбрать по умолчанию при первом рендере
 let trayFilterText = '';
 let trayPresetOpts = null;       // opts пресета выбранной плитки (стены дома), null — обычные параметры
@@ -496,7 +503,7 @@ function updateBuildHud() {
   const n = constructor.count;
   const sel = constructor.selected;
   // действия с выбранным модулем без выбора бессмысленны — гасим заранее
-  for (const id of ['build-rot-l', 'build-rot-r', 'build-up', 'build-down', 'build-dup', 'build-del']) {
+  for (const id of ['build-rot-l', 'build-rot-r', 'build-dup', 'build-del']) {   // up/down работают и без выбора: двигают уровень кисти
     const b = $(id);
     if (b) b.disabled = !sel;
   }
@@ -1195,7 +1202,7 @@ function trayPartsForCat(id) {
       hp('bld-wall', 'Стена с сеткой окон', { variant: 'grid' }),
       hp('bld-corner'), hp('bld-column'),
       hp('bld-window'), hp('bld-door'), hp('bld-shutter'),
-      hp('bld-ceiling'), hp('bld-roof'), hp('bld-balcony'),
+      hp('bld-ceiling'), hp('bld-roof'), hp('bld-gable-roof'), hp('bld-balcony'),
       hp('stair'), hp('bld-catwalk'),
     ].filter((it) => it.part);
   }
@@ -1238,10 +1245,10 @@ function onRectPreviewInfo(info) {
   if (!info) { updateTraySelected(); return; }
   if (info.done) {
     const skipped = info.skipped ? ` · ${L('пропущено занятых')}: ${info.skipped}` : '';
-    el.textContent = `${L('Готово')}: ${info.placed} ${L('плит')} · ${info.w.toFixed(1)}×${info.d.toFixed(1)} ${L('м')}${skipped}`;
+    el.textContent = `${L('Готово')}: ${info.placed} ${slabWord(info.placed)} · ${info.w.toFixed(1)}×${info.d.toFixed(1)} ${L('м')}${skipped}`;
     rectTextTimer = setTimeout(updateTraySelected, 2500);
   } else {
-    el.textContent = `${L(partById(info.partId).label)}: ${info.nx * info.nz} ${L('плит')} · ${info.w.toFixed(1)}×${info.d.toFixed(1)} ${L('м')}`;
+    el.textContent = `${L(partById(info.partId).label)}: ${info.nx * info.nz} ${slabWord(info.nx * info.nz)} · ${info.w.toFixed(1)}×${info.d.toFixed(1)} ${L('м')}`;
   }
 }
 
@@ -1258,7 +1265,7 @@ function onPolyPreviewInfo(info) {
   if (info.done) {
     const skipped = info.skipped ? ` · ${L('пропущено занятых')}: ${info.skipped}` : '';
     el.textContent = info.placed
-      ? `${L('Готово')}: ${info.placed} ${L('плит')} · ${info.w.toFixed(1)}×${info.d.toFixed(1)} ${L('м')}${skipped}`
+      ? `${L('Готово')}: ${info.placed} ${slabWord(info.placed)} · ${info.w.toFixed(1)}×${info.d.toFixed(1)} ${L('м')}${skipped}`
       : L('В контуре нет места для плит');
     rectTextTimer = setTimeout(updateTraySelected, 2500);
   } else {

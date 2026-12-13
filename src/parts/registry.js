@@ -33,8 +33,8 @@ import {
   createCornerModule, createTrimModule, createShutterModule,
 } from './building/wall.js';
 import {
-  FLOOR_MODULE_DEFAULTS, ROOF_MODULE_DEFAULTS, BALCONY_MODULE_DEFAULTS,
-  createFloorModule, createRoofModule, createBalconyModule,
+  FLOOR_MODULE_DEFAULTS, ROOF_MODULE_DEFAULTS, GABLE_ROOF_DEFAULTS, BALCONY_MODULE_DEFAULTS,
+  createFloorModule, createRoofModule, createGableRoofModule, createBalconyModule,
 } from './building/slabs.js';
 import {
   COLUMN_MODULE_DEFAULTS, CATWALK_MODULE_DEFAULTS,
@@ -504,6 +504,17 @@ export const PARTS = [
       chk('antenna', 'Антенна'),
       chk('hatch', 'Люк'),
       chk('ac', 'Блок кондиционера'),
+    ],
+  },
+  {
+    id: 'bld-gable-roof', group: 'Здания · киберпанк', label: 'Двускатная крыша',
+    create: createGableRoofModule, defaults: GABLE_ROOF_DEFAULTS, building: true,
+    controls: [
+      sel('type', 'Тип крыши', [['gable', 'Двускатная'], ['mono', 'Односкатная'], ['hip', 'Вальмовая'], ['pyramid', 'Пирамидальная']]),
+      r('width', 'Ширина, м', 1, 16, 0.25),
+      r('depth', 'Глубина, м', 1, 16, 0.25),
+      r('pitch', 'Высота конька, м', 0.4, 6, 0.1),
+      r('overhang', 'Свес, м', 0, 1.5, 0.05),
     ],
   },
   {
@@ -1204,7 +1215,7 @@ const GROUP_MAP = {
   frame: 'Каркас здания', truss: 'Каркас здания',
   'bld-wall': 'Каркас здания', 'bld-corner': 'Каркас здания', 'bld-trim': 'Каркас здания',
   'bld-window': 'Каркас здания', 'bld-door': 'Каркас здания', 'bld-floor': 'Каркас здания',
-  'bld-roof': 'Каркас здания', 'bld-ceiling': 'Каркас здания', 'bld-column': 'Каркас здания',
+  'bld-roof': 'Каркас здания', 'bld-gable-roof': 'Каркас здания', 'bld-ceiling': 'Каркас здания', 'bld-column': 'Каркас здания',
   'bld-beam': 'Каркас здания', 'bld-partition': 'Каркас здания', 'bld-balcony': 'Каркас здания',
   'bld-catwalk': 'Каркас здания',
   pergola: 'Навесы и укрытия', shelter: 'Навесы и укрытия',
@@ -1259,6 +1270,7 @@ const SLOT_MAP = {
   'bld-shutter': ['surface', 'metal'],
   'bld-floor': ['surface', 'metal'],
   'bld-roof': ['surface', 'metal'],
+  'bld-gable-roof': ['surface', 'metal'],
   'bld-column': ['surface', 'metal'],
   'bld-neon': ['metal'],
   'bld-hvac': ['metal', 'surface'],
@@ -1353,6 +1365,7 @@ export const ORIGINS = {
   'bld-wall': 'левый нижний угол стены; стена в плоскости X/Y, наружу +Z',
   'bld-floor': 'верхняя плоскость плиты',
   'bld-roof': 'низ кровли (уровень настила)',
+  'bld-gable-roof': 'низ кровли (уровень настила), конёк вдоль X',
   'bld-column': 'центр основания, земля',
   'bld-neon': 'левый конец трубки',
   'bld-hvac': 'левый нижний угол блока',

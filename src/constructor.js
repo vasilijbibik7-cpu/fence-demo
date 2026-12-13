@@ -807,6 +807,13 @@ export class Constructor {
     run.nz = Math.max(1, Math.round(run.d / run.tileD));
     run.pieceW = run.w / run.nx;
     run.pieceD = run.d / run.nz;
+    if (run.partId === 'bld-gable-roof') {
+      // один модуль на весь прямоугольник; конёк — вдоль длинной стороны
+      run.nx = 1;
+      run.nz = 1;
+      if (run.d > run.w) { run.cellRy = Math.PI / 2; run.pieceW = run.d; run.pieceD = run.w; }
+      else { run.cellRy = 0; run.pieceW = run.w; run.pieceD = run.d; }
+    }
     run.moved = run.w >= 1.0 && run.d >= 1.0;
     this.rectPreview.position.set((run.x0 + run.x1) / 2, run.startY + 0.03, (run.z0 + run.z1) / 2);
     this.rectPreview.scale.set(Math.max(run.w, 0.1), 1, Math.max(run.d, 0.1));
@@ -831,8 +838,12 @@ export class Constructor {
     let skipped = 0;
     try {
       const isRoof = run.partId === 'bld-roof';
-      const th = isRoof ? 0 : ((this.brushOpts && this.brushOpts.thickness) || 0.25);
-      const bodyH = isRoof ? ((this.brushOpts && this.brushOpts.deckThickness) || 0.2) : 0;
+      const isGable = run.partId === 'bld-gable-roof';
+      const th = (isRoof || isGable) ? 0 : ((this.brushOpts && this.brushOpts.thickness) || 0.25);
+      const bodyH = isRoof ? ((this.brushOpts && this.brushOpts.deckThickness) || 0.2)
+        : isGable ? ((this.brushOpts && this.brushOpts.pitch) || 1.8) : 0;
+      const bw = isGable ? run.w : run.pieceW;
+      const bd = isGable ? run.d : run.pieceD;
       for (let ix = 0; ix < run.nx; ix++) {
         for (let iz = 0; iz < run.nz; iz++) {
           if (token !== this.fillToken) break;   // сцену очистили/сменили кисть посреди заливки
@@ -840,11 +851,11 @@ export class Constructor {
           const pz = run.z0 + run.pieceD * iz;
           const box = new THREE.Box3(
             new THREE.Vector3(px, run.startY - th, pz),
-            new THREE.Vector3(px + run.pieceW, run.startY + bodyH, pz + run.pieceD),
+            new THREE.Vector3(px + bw, run.startY + bodyH, pz + bd),
           );
           if (this.footprintOverlaps(box)) { skipped++; continue; }
           const opts = { ...(this.brushOpts || {}), width: run.pieceW, depth: run.pieceD };
-          const entry = await this.addModule(run.partId, px, run.startY, pz, 0, opts);
+          const entry = await this.addModule(run.partId, px, run.startY, pz, run.cellRy || 0, opts);
           if (entry) { placed++; this.chainPlaced = true; }
         }
       }
@@ -1586,7 +1597,7 @@ export class Constructor {
       this.chainActive = true;
       this.updateGhost();
       const isSpan = this.brushId === 'fence' || this.brushId === 'bld-wall';
-      const isRect = this.brushId === 'bld-roof';
+      const isRect = this.brushId === 'bld-roof' || this.brushId === 'bld-gable-roof';
       const isPoly = this.brushId === 'bld-floor';
       if (isPoly && this.polyDrag) {
         // клик по точке контура: замыкание при клике по первой точке, иначе — новая вершина
