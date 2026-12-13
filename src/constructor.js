@@ -95,6 +95,24 @@ export class Constructor {
     this.marker.raycast = () => {};
     scene.add(this.marker);
 
+    // точки фиксации (plug/socket): пул маленьких сфер, видимых сквозь всё
+    this.snapDots = new THREE.Group();
+    this.snapDotPool = [];
+    const dotGeo = new THREE.SphereGeometry(0.07, 10, 8);
+    for (let i = 0; i < 16; i++) {
+      const dot = new THREE.Mesh(dotGeo, new THREE.MeshBasicMaterial({
+        color: 0xffd08a, depthTest: false, transparent: true, opacity: 0.95,
+      }));
+      dot.renderOrder = 999;
+      dot.visible = false;
+      dot.raycast = () => {};
+      this.snapDots.add(dot);
+      this.snapDotPool.push(dot);
+    }
+    scene.add(this.snapDots);
+    this.chainPre = null;        // снапшот перед цепочкой протяжки (один undo на всю цепочку)
+    this.chainPlaced = false;
+
     this.onPointerDown = this.onPointerDown.bind(this);
     this.onPointerMove = this.onPointerMove.bind(this);
     this.onPointerUp = this.onPointerUp.bind(this);
@@ -236,6 +254,7 @@ export class Constructor {
   }
 
   clearGhost() {
+    this.clearSnapDots();
     if (!this.ghost) return;
     this.scene.remove(this.ghost);
     this.ghost.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
@@ -244,14 +263,15 @@ export class Constructor {
     this.marker.visible = false;
   }
 
-  async setBrush(partId) {
+  async setBrush(partId, optsOverride = null) {
     this.brushToken += 1;
     const token = this.brushToken;
     this.clearGhost();
     this.brushId = partId || null;
     if (!partId) { this.notify(); return; }
 
-    this.brushOpts = this.captureOpts ? this.captureOpts(partId) : null;
+    const captured = this.captureOpts ? this.captureOpts(partId) : null;
+    this.brushOpts = optsOverride ? { ...(captured || {}), ...optsOverride } : captured;
     const g = await this.build(partId, this.brushOpts);
     if (token !== this.brushToken) {
       g.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
@@ -273,6 +293,11 @@ export class Constructor {
     });
     this.marker.position.set(s.x, s.y + 0.012, s.z);
     this.marker.visible = true;
+    // цвет кольца = тип фиксации: проём — зелёный, сосед/верх — синий/янтарь, сетка — приглушён
+    this.marker.material.color.setHex(s.kind === 'opening' ? 0x7dff8a
+      : s.kind === 'neighbor' ? 0x5ad2ff
+        : s.kind === 'top' ? 0xffd08a : 0x6f8fa8);
+    this.updateSnapDots(this.ghost, this.ghost.rotation.y, this.brushId, this.brushOpts, null);
   }
 
   /* ---------------------------------------------------------- привязка -- */
@@ -287,7 +312,7 @@ export class Constructor {
     if (free) {
       const y = Math.max(0, rawY);
       obj.position.set(rawX, y, rawZ);
-      return { x: rawX, y, z: rawZ };
+      return { x: rawX, y, z: rawZ, kind: 'free' };
     }
     const box = this.boxAt(localBox, rawX, rawY, rawZ, ry);
     const offMinX = box.min.x - rawX;
@@ -361,11 +386,13 @@ export class Constructor {
     obj.position.set(x, y, z);
 
     // окно/дверь притягиваются точно в проём (имеет приоритет над сеткой)
+    let kind = by !== null ? 'top' : (bx !== null || bz !== null ? 'neighbor' : 'grid');
     if (partId && this.snapToOpening(obj, x, y, z, ry, partId, partOpts, exclude)) {
       x = obj.position.x; y = obj.position.y; z = obj.position.z;
+      kind = 'opening';
     }
 
-    return { x, y, z };
+    return { x, y, z, kind };
   }
 
   /**
@@ -409,6 +436,92 @@ export class Constructor {
     return true;
   }
 
+  /* ------------------------------------------- точки фиксации -- */
+
+  clearSnapDots() {
+    for (const dot of this.snapDotPool) dot.visible = false;
+  }
+
+  /**
+   * Показать штекеры призрака/модуля и близкие розетки соседей.
+   * Пара plug↔socket в пределах HOOK_DIST подсвечена зелёным крупно.
+   */
+  updateSnapDots(obj, ry, partId, partOpts, exclude = null) {
+    this.clearSnapDots();
+    if (!this.hooks || !partId || !obj) return;
+    const mine = this.hooks(partId, partOpts);
+    if (!mine || !mine.plugs || !mine.plugs.length) return;
+    const m = new THREE.Matrix4().makeRotationY(ry);
+    m.setPosition(obj.position.x, obj.position.y, obj.position.z);
+    const plugs = mine.plugs.map((p) => ({
+      p, w: new THREE.Vector3(p.x, p.y, p.z).applyMatrix4(m),
+    }));
+
+    let best = null;
+    let bestD = HOOK_DIST;
+    const sockets = [];
+    for (const e of this.entries) {
+      if (e === exclude) continue;
+      const theirs = this.hooks(e.part, e.opts);
+      if (!theirs || !theirs.sockets || !theirs.sockets.length) continue;
+      const em = new THREE.Matrix4().makeRotationY(e.ry);
+      em.setPosition(e.x, e.y, e.z);
+      for (const s of theirs.sockets) {
+        const w = new THREE.Vector3(s.x, s.y, s.z).applyMatrix4(em);
+        let nd = Infinity;
+        for (const plug of plugs) {
+          const d = w.distanceTo(plug.w);
+          if (d < nd) nd = d;
+          if (s.kind === plug.p.kind && plug.p.w <= s.w + 0.01 && plug.p.h <= s.h + 0.01 && d < bestD) {
+            bestD = d;
+            best = { plug, socketW: w };
+          }
+        }
+        sockets.push({ w, nd });
+      }
+    }
+
+    let i = 0;
+    const put = (pos, color, scale) => {
+      if (i >= this.snapDotPool.length) return;
+      const dot = this.snapDotPool[i++];
+      dot.position.copy(pos);
+      dot.material.color.setHex(color);
+      dot.scale.setScalar(scale);
+      dot.visible = true;
+    };
+    for (const plug of plugs) {
+      const hot = best && best.plug === plug;
+      put(plug.w, hot ? 0x7dff8a : 0xffd08a, hot ? 1.7 : 1);
+    }
+    const near = sockets.filter((s) => s.nd < 2.0).sort((a, b) => a.nd - b.nd);
+    for (const s of near) {
+      const hot = best && best.socketW === s.w;
+      put(s.w, hot ? 0x7dff8a : 0x5ad2ff, hot ? 1.7 : 0.85);
+    }
+  }
+
+  /** Перекрывает ли footprint (AABB) уже поставленные модули (касание граней — не перекрытие). */
+  footprintOverlaps(box) {
+    for (const e of this.entries) {
+      const b = e.box;
+      const ox = Math.min(box.max.x, b.max.x) - Math.max(box.min.x, b.min.x);
+      const oy = Math.min(box.max.y, b.max.y) - Math.max(box.min.y, b.min.y);
+      const oz = Math.min(box.max.z, b.max.z) - Math.max(box.min.z, b.min.z);
+      if (ox > 0.02 && oy > 0.02 && oz > 0.02) return true;
+    }
+    return false;
+  }
+
+  /** Протяжка: пока зажата ЛКМ и призрак ушёл на свободное место — ставим следующий модуль цепочки. */
+  tryChainPlace() {
+    if (!this.ghost || !this.brushId || this.busy) return;
+    const box = this.boxAt(this.ghostLocalBox,
+      this.ghost.position.x, this.ghost.position.y, this.ghost.position.z, this.ghost.rotation.y);
+    if (this.footprintOverlaps(box)) return;
+    this.place(false);
+  }
+
   /* ---------------------------------------------------------- мышь -- */
 
   ndc(e) {
@@ -445,7 +558,10 @@ export class Constructor {
 
     if (this.brushId) {
       this.updateGhost();
-      this.place();
+      // начало возможной цепочки: снимок один, коммит — на отпускании кнопки
+      this.chainPre = this.snapshot();
+      this.chainPlaced = false;
+      this.place(false);
       return;
     }
 
@@ -489,14 +605,19 @@ export class Constructor {
       entry.box = this.boxAt(entry.localBox, entry.x, entry.y, entry.z, entry.ry);
       this.box.copy(entry.box);
       this.helper.updateMatrixWorld(true);
+      this.updateSnapDots(entry.group, entry.ry, entry.part, entry.opts, entry);
       this.notify();
       return;
     }
 
-    if (this.ghost) this.updateGhost();
+    if (this.ghost) {
+      this.updateGhost();
+      // протяжка: кнопка ещё зажата — ставим следующие модули цепочки по мере освобождения места
+      if ((e.buttons & 1) === 1) this.tryChainPlace();
+    }
   }
 
-  onPointerUp() {
+  async onPointerUp() {
     if (this.drag || this.pending) {
       this.canvas.style.cursor = '';
       // реальное перетаскивание — один шаг истории
@@ -504,6 +625,16 @@ export class Constructor {
       this.drag = null;
       this.pending = null;
       this.notify();
+    }
+    if (this.chainPre !== null) {
+      // последняя постановка цепочки могла ещё строиться — дождаться её перед коммитом
+      const t0 = Date.now();
+      while (this.busy && Date.now() - t0 < 3000) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      if (this.chainPlaced) this._commit(this.chainPre);
+      this.chainPre = null;
+      this.chainPlaced = false;
     }
   }
 
@@ -546,13 +677,14 @@ export class Constructor {
 
   /* ------------------------------------------------------- действия -- */
 
-  async place() {
+  async place(commit = true) {
     if (!this.ghost || !this.brushId || this.busy) return null;
     this.busy = true;
-    const pre = this.snapshot();
+    const pre = commit ? this.snapshot() : null;
     try {
       const entry = await this.addModule(this.brushId, this.ghost.position.x, this.ghost.position.y, this.ghost.position.z, this.ghost.rotation.y, this.brushOpts);
-      if (entry) this._commit(pre);
+      if (entry && commit) this._commit(pre);
+      if (entry && !commit) this.chainPlaced = true;
       return entry;
     } catch (err) {
       console.error('Не удалось поставить модуль', err);
@@ -631,6 +763,7 @@ export class Constructor {
    */
   async rebuildEntry(entry) {
     if (this.busy) { this.requestRebuild(entry); return; }
+    this.clearSnapDots();
     this.busy = true;
     try {
       const g = await this.build(entry.part, entry.opts);

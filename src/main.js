@@ -670,7 +670,7 @@ function updateBuildList() {
     el.appendChild(row);
   }
 }
-const BUILD_HINT = '<kbd>ЛКМ</kbd> поставить / тащить · плитку из трея можно тянуть на поле · '
+const BUILD_HINT = '<kbd>ЛКМ</kbd> поставить · зажал и ведёшь — цепочка модулей · плитку из трея можно тянуть на поле · '
   + '<kbd>WASD</kbd> панорама · <kbd>T</kbd> вид сверху · <kbd>Q</kbd><kbd>E</kbd> поворот · '
   + '<kbd>Ctrl</kbd>+<kbd>D</kbd> дубль · <kbd>Ctrl</kbd>+<kbd>Z</kbd> отмена · '
   + '<kbd>F</kbd> фокус · <kbd>Alt</kbd> без привязки · '
@@ -1131,14 +1131,17 @@ function scrollSelectedCatalogItem() {
 }
 
 /** Выбор партии из каталога: в Библиотеке — осмотр, в Конструкторе — кисть. */
-function selectPart(id) {
+function selectPart(id, opts = null, key = null) {
   if (!PARTS.some((p) => p.id === id)) return;
   state.part = id;
+  trayPresetOpts = opts;
+  trayPresetKey = key;
+  if (opts) Object.assign(state.parts[id], opts);   // пресет запоминается как текущие параметры партии
   markRecent(id);
   renderCatalog();
   if (state.mode === 'build') renderTray();
   if (state.mode === 'build') {
-    pickBrush(id);
+    pickBrush(id, opts);
   } else {
     state.fitOnNext = true;
     buildControls();
@@ -1153,6 +1156,7 @@ function selectPart(id) {
 const GAME_CATS = [
   { id: 'fav', icon: '★', label: 'Избранное' },
   { id: 'recent', icon: '◷', label: 'Недавние' },
+  { id: 'house', icon: '🏠', label: 'Дом: стройка' },
   { id: 'Ограждение', icon: '🚧', label: 'Заборы и ворота' },
   { id: 'Улица', icon: '🛣️', label: 'Дороги и улица' },
   { id: 'Каркас здания', icon: '🏗️', label: 'Каркас' },
@@ -1168,12 +1172,32 @@ const GAME_CATS = [
 ];
 let trayCat = null;              // категория трея; null — выбрать по умолчанию при первом рендере
 let trayFilterText = '';
+let trayPresetOpts = null;       // opts пресета выбранной плитки (стены дома), null — обычные параметры
+let trayPresetKey = null;        // ключ выбранной плитки трея (для подсветки)
 
 function trayPartsForCat(id) {
   const byId = (pid) => PARTS.find((p) => p.id === pid);
-  if (id === 'fav') return catalogPrefs.favorites.map(byId).filter(Boolean);
-  if (id === 'recent') return catalogPrefs.recent.map(byId).filter(Boolean);
-  return PARTS.filter((p) => p.group === id);
+  const asItem = (p) => ({ part: p, partId: p.id, label: p.label, opts: null, key: p.id });
+  if (id === 'fav') return catalogPrefs.favorites.map(byId).filter(Boolean).map(asItem);
+  if (id === 'recent') return catalogPrefs.recent.map(byId).filter(Boolean).map(asItem);
+  if (id === 'house') {
+    const hp = (pid, label = null, opts = null) => ({
+      part: byId(pid), partId: pid,
+      label: label || byId(pid).label,
+      opts, key: opts ? `${pid}:${label}` : pid,
+    });
+    return [
+      hp('bld-floor'),
+      hp('bld-wall', 'Стена глухая', { variant: 'solid' }),
+      hp('bld-wall', 'Стена под окно', { variant: 'window' }),
+      hp('bld-wall', 'Стена с дверью', { variant: 'door' }),
+      hp('bld-corner'), hp('bld-column'),
+      hp('bld-window'), hp('bld-door'), hp('bld-shutter'),
+      hp('bld-ceiling'), hp('bld-roof'), hp('bld-balcony'),
+      hp('stair'), hp('bld-catwalk'),
+    ].filter((it) => it.part);
+  }
+  return PARTS.filter((p) => p.group === id).map(asItem);
 }
 
 function renderTrayCats() {
@@ -1181,7 +1205,7 @@ function renderTrayCats() {
   if (!box) return;
   if (!trayCat) {
     trayCat = catalogPrefs.favorites.length ? 'fav'
-      : catalogPrefs.recent.length ? 'recent' : 'Ограждение';
+      : catalogPrefs.recent.length ? 'recent' : 'house';
   }
   box.innerHTML = '';
   for (const cat of GAME_CATS) {
@@ -1213,7 +1237,10 @@ function updateTraySelected() {
   name.textContent = part.label;
   const dim = document.createElement('span');
   dim.className = 'dim';
-  dim.textContent = ` · ${part.id} — клик или тяните на поле`;
+  const variant = trayPresetOpts && trayPresetOpts.variant
+    ? { solid: ' · глухая', window: ' · под окно', door: ' · с дверью' }[trayPresetOpts.variant] || ''
+    : '';
+  dim.textContent = ` · ${part.id}${variant} — клик, тяните или ведите цепочку`;
   el.append(name, dim);
 }
 
@@ -1223,7 +1250,7 @@ function renderTrayItems() {
   if (!trayCat) renderTrayCats();
   const q = trayFilterText.trim().toLowerCase();
   const parts = trayPartsForCat(trayCat)
-    .filter((p) => !q || `${p.label} ${p.id}`.toLowerCase().includes(q));
+    .filter((it) => !q || `${it.label} ${it.partId} ${it.part.group}`.toLowerCase().includes(q));
   box.innerHTML = '';
   if (!parts.length) {
     const empty = document.createElement('div');
@@ -1236,14 +1263,16 @@ function renderTrayItems() {
     updateTraySelected();
     return;
   }
-  for (const p of parts) {
+  for (const it of parts) {
+    const isOn = it.partId === state.part && it.key === (trayPresetKey || it.partId);
     const tile = document.createElement('div');
-    tile.className = 'tray-tile' + (p.id === state.part ? ' on' : '');
-    tile.dataset.part = p.id;
+    tile.className = 'tray-tile' + (isOn ? ' on' : '');
+    tile.dataset.part = it.partId;
+    tile.dataset.key = it.key;
     tile.setAttribute('role', 'option');
-    tile.setAttribute('aria-selected', p.id === state.part ? 'true' : 'false');
+    tile.setAttribute('aria-selected', isOn ? 'true' : 'false');
     tile.tabIndex = 0;
-    tile.title = `${p.label} (${p.id}) — клик: взять, перетащить на поле: поставить`;
+    tile.title = `${it.label} (${it.partId}) — клик: взять, перетащить на поле: поставить`;
 
     const wrap = document.createElement('div');
     wrap.className = 'tray-thumb-wrap';
@@ -1255,30 +1284,30 @@ function renderTrayItems() {
     img.className = 'tray-thumb';
     img.alt = '';
     img.draggable = false;
-    if (partThumbCache.has(p.id)) img.src = partThumbCache.get(p.id);
+    if (partThumbCache.has(it.key)) img.src = partThumbCache.get(it.key);
     wrap.append(ph, img);
 
     const name = document.createElement('span');
     name.className = 'tray-name';
-    name.textContent = p.label;
+    name.textContent = it.label;
 
-    const fav = catalogPrefs.favorites.includes(p.id);
+    const fav = catalogPrefs.favorites.includes(it.partId);
     const star = document.createElement('button');
     star.type = 'button';
     star.className = 'tray-star' + (fav ? ' fav' : '');
-    star.dataset.star = p.id;
+    star.dataset.star = it.partId;
     star.textContent = fav ? '★' : '☆';
     star.title = fav ? 'Убрать из избранного' : 'В избранное';
-    star.setAttribute('aria-label', `${star.title}: ${p.label}`);
+    star.setAttribute('aria-label', `${star.title}: ${it.label}`);
     star.addEventListener('pointerdown', (e) => e.stopPropagation());
-    star.addEventListener('click', (e) => { e.stopPropagation(); toggleFavorite(p.id); });
+    star.addEventListener('click', (e) => { e.stopPropagation(); toggleFavorite(it.partId); });
 
     tile.append(wrap, name, star);
-    tile.addEventListener('click', () => { if (!justDraggedAt || Date.now() - justDraggedAt > 50) selectPart(p.id); });
+    tile.addEventListener('click', () => { if (!justDraggedAt || Date.now() - justDraggedAt > 50) selectPart(it.partId, it.opts, it.key); });
     tile.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectPart(p.id); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectPart(it.partId, it.opts, it.key); }
     });
-    tile.addEventListener('pointerdown', (e) => onTilePointerDown(e, p.id));
+    tile.addEventListener('pointerdown', (e) => onTilePointerDown(e, it));
     box.appendChild(tile);
   }
   updateTraySelected();
@@ -1301,9 +1330,9 @@ let thumbRT = null;
  * Снимок партии в RenderTarget главным рендерером (без вспышек на экране):
  * группа временно ставится далеко от сцены, рендерится отдельной камерой.
  */
-async function generatePartThumb(partId) {
-  if (partThumbCache.has(partId)) return partThumbCache.get(partId);
-  const group = await buildModule(partId, null);
+async function generatePartThumb(partId, opts = null, cacheKey = partId) {
+  if (partThumbCache.has(cacheKey)) return partThumbCache.get(cacheKey);
+  const group = await buildModule(partId, opts);
   group.traverse((o) => { if (o.isMesh && o.name === 'Ceiling') o.visible = false; });
   group.position.set(1200, 0, 0);
   scene.add(group);
@@ -1339,7 +1368,7 @@ async function generatePartThumb(partId) {
     }
     cx.putImageData(imgData, 0, 0);
     const url = cv.toDataURL('image/png');
-    partThumbCache.set(partId, url);
+    partThumbCache.set(cacheKey, url);
     return url;
   } finally {
     renderer.setRenderTarget(null);
@@ -1348,16 +1377,16 @@ async function generatePartThumb(partId) {
   }
 }
 
-async function generateThumbsFor(parts) {
+async function generateThumbsFor(items) {
   const token = ++partThumbToken;
-  for (const p of parts) {
+  for (const it of items) {
     if (token !== partThumbToken) return;
-    if (partThumbCache.has(p.id)) continue;
-    try { await generatePartThumb(p.id); }
-    catch (e) { console.error('thumb', p.id, e); continue; }
+    if (partThumbCache.has(it.key)) continue;
+    try { await generatePartThumb(it.partId, it.opts, it.key); }
+    catch (e) { console.error('thumb', it.key, e); continue; }
     if (token !== partThumbToken) return;
-    const img = document.querySelector(`#tray-items .tray-tile[data-part="${p.id}"] .tray-thumb`);
-    if (img) img.src = partThumbCache.get(p.id);
+    const img = document.querySelector(`#tray-items .tray-tile[data-key="${it.key}"] .tray-thumb`);
+    if (img) img.src = partThumbCache.get(it.key);
     await new Promise((r) => setTimeout(r, 0));   // дать браузеру отрисоваться между тяжёлыми партиями
   }
 }
@@ -1367,22 +1396,22 @@ async function generateThumbsFor(parts) {
 let trayDrag = null;
 let justDraggedAt = 0;
 
-function positionDragPreview(ev, partId) {
+function positionDragPreview(ev, item) {
   const prev = $('drag-preview');
   if (!prev) return;
   prev.hidden = false;
   prev.style.left = ev.clientX + 'px';
   prev.style.top = ev.clientY + 'px';
-  const part = partById(partId);
-  prev.querySelector('span').textContent = part.label;
+  prev.querySelector('span').textContent = item.label;
   const img = prev.querySelector('img');
-  const url = partThumbCache.get(partId);
+  const url = partThumbCache.get(item.key);
   if (url && img.getAttribute('src') !== url) img.src = url;
 }
 
-function onTilePointerDown(e, partId) {
+function onTilePointerDown(e, item) {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (e.target.closest && e.target.closest('.tray-star')) return;
+  const partId = item.partId;
   trayDrag = { partId, x0: e.clientX, y0: e.clientY, dragging: false };
 
   const move = (ev) => {
@@ -1390,10 +1419,10 @@ function onTilePointerDown(e, partId) {
     if (!trayDrag.dragging) {
       if (Math.hypot(ev.clientX - trayDrag.x0, ev.clientY - trayDrag.y0) <= 7) return;
       trayDrag.dragging = true;
-      if (state.part !== partId) selectPart(partId);   // клик-семантика + старт кисти
-      else pickBrush(partId);
+      if (state.part !== partId || trayPresetKey !== item.key) selectPart(partId, item.opts, item.key);
+      else pickBrush(partId, item.opts);
     }
-    positionDragPreview(ev, partId);
+    positionDragPreview(ev, item);
     const prev = $('drag-preview');
     if (prev) prev.hidden = ev.target === $('c');      // над полем виден живой призрак
   };
@@ -1411,7 +1440,7 @@ function onTilePointerDown(e, partId) {
     if (el === $('c')) {
       // Штатная постановка без синтетического pointerdown: он долбит OrbitControls
       // (setPointerCapture без активного указателя). Делаем как onPointerDown канваса:
-      await constructor.setBrush(partId);
+      await constructor.setBrush(partId, item.opts);
       constructor.lastPointer = { clientX: ev.clientX, clientY: ev.clientY, altKey: false };
       constructor.updateGhost();
       await constructor.place();
@@ -1615,11 +1644,11 @@ buildControls();
 /* -------------------------------------------------- UI КОНСТРУКТОРА -- */
 
 /** Взять модуль из каталога в «кисть» (с индикатором загрузки текстур). */
-async function pickBrush(partId) {
+async function pickBrush(partId, optsOverride = null) {
   $('busy').textContent = 'Готовим модуль...';
   $('busy').style.display = 'block';
   try {
-    await constructor.setBrush(partId);
+    await constructor.setBrush(partId, optsOverride);
   } catch (e) {
     console.error(e);
     $('busy').textContent = 'Ошибка модуля: ' + e.message;
@@ -1631,7 +1660,7 @@ async function pickBrush(partId) {
 $('mode-view').addEventListener('click', () => setMode('view'));
 $('mode-build').addEventListener('click', () => setMode('build'));
 
-$('build-add').addEventListener('click', () => pickBrush(state.part));
+$('build-add').addEventListener('click', () => pickBrush(state.part, trayPresetOpts));
 $('build-rot-l').addEventListener('click', () => constructor.rotate(-1));
 $('build-rot-r').addEventListener('click', () => constructor.rotate(1));
 $('build-up').addEventListener('click', () => constructor.lift(0.25));
