@@ -81,6 +81,38 @@
   .modebar button { flex:1; padding:8px 6px; }
   .modebar button.on { color:#06212f; font-weight:600;
     background:linear-gradient(180deg,#8fd0ff,#4b9ede); border-color:#4b9ede; box-shadow:0 0 12px #4b9ede66; }
+  .catalog-list { border:1px solid #2a333c; border-radius:8px; max-height:220px; overflow-y:auto;
+    background:rgba(10,14,18,.45); scrollbar-width:thin; scrollbar-color:#3a4650 transparent; }
+  .panel.mode-build .catalog-list { max-height:170px; }
+  .catalog-list::-webkit-scrollbar { width:8px; }
+  .catalog-list::-webkit-scrollbar-thumb { background:#3a4650; border-radius:4px; }
+  .cat-group-head { width:100%; text-align:left; display:flex; justify-content:space-between; gap:8px;
+    padding:7px 9px; background:transparent; border:none; border-bottom:1px solid #2a333c; border-radius:0;
+    color:#8fd0ff; font-size:11px; text-transform:uppercase; letter-spacing:.6px; }
+  .cat-group-head:hover { filter:brightness(1.35); }
+  .cat-group-head .cnt { color:#5f7280; letter-spacing:0; }
+  .cat-row { display:flex; align-items:center; }
+  .cat-item { flex:1 1 auto; min-width:0; text-align:left; background:transparent; border:none; border-radius:0;
+    padding:6px 9px; color:#c4d0da; font-size:12px; display:flex; justify-content:space-between; gap:8px; }
+  .cat-item:hover { background:#1d2833; }
+  .cat-item.on { background:linear-gradient(180deg,#8fd0ff,#4b9ede); color:#06212f; font-weight:600; }
+  .cat-item .cid { color:#5f7280; font-size:10px; }
+  .cat-item.on .cid { color:#274b63; }
+  .cat-star { flex:0 0 auto; background:transparent; border:none; color:#5f7280; padding:5px 7px; font-size:13px; }
+  .cat-star:hover { color:#ffd08a; }
+  .cat-star.fav { color:#ffd08a; }
+  .cat-empty { padding:10px 9px; color:#6f8090; font-size:11px; }
+  .mat-row { display:flex; gap:8px; align-items:flex-start; margin:9px 0; }
+  .mat-thumb { flex:0 0 34px; width:34px; height:34px; border-radius:6px; border:1px solid #3a4650;
+    background:#222a31; object-fit:cover; margin-top:14px; }
+  .mat-main { flex:1 1 auto; min-width:0; }
+  .mat-label { display:flex; gap:6px; align-items:center; font-size:12px; color:#b7c4ce; }
+  .mat-badge { font-size:9px; padding:1px 5px; border-radius:8px; background:#22303b; color:#7d8b97;
+    text-transform:uppercase; letter-spacing:.5px; }
+  .mat-badge.own { background:#4b9ede; color:#06212f; font-weight:600; }
+  .mat-meta { font-size:10px; color:#5f7280; margin-top:2px; }
+  .mat-reset { flex:0 0 auto; padding:5px 7px; margin-top:14px; }
+  .mat-row select { margin-top:4px; }
   #build-block .btns { grid-template-columns:1fr 1fr; }
   #build-block .btns .wide { grid-column:1 / -1; }
   #build-stats { color:#8fd0ff; }
@@ -140,18 +172,23 @@
     <button id="mode-build" title="Расстановка модулей мышью">Конструктор</button>
   </div>
 
+  <h2>Каталог</h2>
+  <input type="text" id="catalog-filter" class="search" placeholder="поиск модуля…" autocomplete="off"
+    aria-label="Поиск модуля в каталоге">
+  <div class="search-meta"><span id="catalog-count" aria-live="polite"></span><button type="button" id="catalog-clear" class="search-clear" hidden>✕ сброс</button></div>
+  <div id="catalog-list" class="catalog-list" role="listbox" aria-label="Каталог модулей"></div>
+
   <div id="view-block">
-  <h2>Объект</h2>
-  <input type="text" id="part-filter" class="search" placeholder="поиск модуля…" autocomplete="off"
-    aria-label="Поиск модуля в библиотеке">
-  <div class="search-meta"><span id="part-count" aria-live="polite"></span><button type="button" id="part-clear" class="search-clear" hidden>✕ сброс</button></div>
-  <select id="part" aria-label="Объект"></select>
   <div class="btns" style="margin-top:8px">
     <button id="btn-fit">⤢ В фокус</button>
   </div>
 
   <h2>Параметры</h2>
   <div id="controls"></div>
+
+  <h2>Материалы</h2>
+  <div id="materials-list"></div>
+  <p class="note">«Своя» текстура действует только на текущем модуле в Библиотеке; общая для всех — в блоке «Общие текстуры» ниже.</p>
 
   <div id="panel-mode-block">
     <div class="row" style="margin-top:8px"><label>Панель</label></div>
@@ -163,11 +200,6 @@
   </div>
 
   <div id="build-block" hidden>
-    <h2>Каталог модулей</h2>
-    <input type="text" id="build-part-filter" class="search" placeholder="поиск модуля…" autocomplete="off"
-      aria-label="Поиск модуля в конструкторе">
-    <div class="search-meta"><span id="build-count" aria-live="polite"></span><button type="button" id="build-clear-filter" class="search-clear" hidden>✕ сброс</button></div>
-    <select id="build-part" aria-label="Модуль для конструктора"></select>
     <div class="btns" style="margin-top:8px">
       <button id="build-add" class="primary">＋ Взять модуль</button>
     </div>
@@ -264,8 +296,7 @@
   <div class="panel-footer">
     <h2>Экспорт</h2>
     <p class="note" id="mode-note" hidden style="margin:0 0 8px">
-      В конструкторе экспортируется <b>вся сцена</b>: каждый модуль ляжет отдельным
-      <code>.obj</code> со своим смещением/поворотом и общим набором текстур.
+      В конструкторе экспортируется <b>вся сцена</b> (каждый модуль — своим <code>.obj</code>).
     </p>
     <div class="btns">
       <button id="btn-unity" class="primary">⬇ Unity-пакет (.zip)</button>

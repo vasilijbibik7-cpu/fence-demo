@@ -51,6 +51,76 @@ const state = {
 
 let panelCollapsed = false;      // панель свёрнута (см. setPanelCollapsed внизу)
 
+/* --------------------------------------------------------- сохранение -- */
+
+const PERSIST_KEY = 'metalparts.state.v1';
+let restoredScene = null;        // сцена конструктора из прошлого визита
+let restoredMode = null;         // режим из прошлого визита / URL (view | build)
+
+/** Восстановить состояние из localStorage; параметры URL (part/mode) приоритетнее. */
+function restorePersistedState() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(PERSIST_KEY) || 'null'); } catch { saved = null; }
+  if (saved && typeof saved === 'object') {
+    if (saved.common && typeof saved.common === 'object') {
+      for (const k of Object.keys(state.common)) {
+        if (k in saved.common) state.common[k] = saved.common[k];
+      }
+    }
+    if (saved.parts && typeof saved.parts === 'object') {
+      for (const p of PARTS) {
+        const s = saved.parts[p.id];
+        if (!s || typeof s !== 'object') continue;
+        for (const c of p.controls) {
+          if (c.key in s) state.parts[p.id][c.key] = s[c.key];
+        }
+      }
+    }
+    if (saved.overrides && typeof saved.overrides === 'object') state.overrides = saved.overrides;
+    if (saved.part && PARTS.some((p) => p.id === saved.part)) state.part = saved.part;
+    if (saved.mode === 'build' || saved.mode === 'view') restoredMode = saved.mode;
+    if (saved.scene && Array.isArray(saved.scene.modules)) restoredScene = saved.scene;
+  }
+  try {
+    const params = new URLSearchParams(location.search);
+    const urlPart = params.get('part');
+    if (urlPart && PARTS.some((p) => p.id === urlPart)) state.part = urlPart;
+    const urlMode = params.get('mode');
+    if (urlMode === 'build' || urlMode === 'view') restoredMode = urlMode;
+  } catch { /* URL недоступен (не http) — остаёмся с localStorage */ }
+}
+restorePersistedState();
+
+let persistTimer = 0;
+function schedulePersist() {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(savePersistNow, 300);
+}
+
+/** Сохранить состояние (партия, режим, параметры, текстуры, сцена) + отразить part/mode в URL. */
+function savePersistNow() {
+  let scene = restoredScene;
+  try { scene = constructor.serialize(); } catch { /* конструктор ещё не создан */ }
+  try {
+    localStorage.setItem(PERSIST_KEY, JSON.stringify({
+      version: 1,
+      part: state.part,
+      mode: state.mode,
+      parts: state.parts,
+      common: state.common,
+      overrides: state.overrides,
+      scene,
+    }));
+  } catch { /* localStorage недоступен или переполнен */ }
+  try {
+    const url = new URL(location.href);
+    url.searchParams.set('part', state.part);
+    url.searchParams.set('mode', state.mode);
+    history.replaceState(null, '', url);
+  } catch { /* не http — URL не обновляем */ }
+}
+addEventListener('beforeunload', savePersistNow);
+
 /** Параметры активной партии: её собственные + общие (материалы, тайлинг). */
 function partOptions(panelMode) {
   return {
@@ -364,6 +434,8 @@ async function rebuild() {
   $('cell').textContent = state.common.grateTile
     ? `≈ ${(state.common.grateTile / (TEXTURE_SETS[state.common.grateSet].cells) * 100).toFixed(1)} см`
     : '—';
+  buildMaterialsSection();   // подписи/миниатюры могли смениться с общими текстурами
+  schedulePersist();
 }
 
 async function buildExportGroup() {
@@ -410,6 +482,7 @@ function scheduleRestyle() {
 
 /** HUD конструктора: число модулей и статистика выбранного. */
 function updateBuildHud() {
+  schedulePersist();   // сцена/выбор могли измениться — сохраняем отложенно
   syncSelectedParams();
   updateBuildList();
   const n = constructor.count;
@@ -624,9 +697,11 @@ function setMode(mode) {
   $('build-block').hidden = !build;
   $('mode-view').classList.toggle('on', !build);
   $('mode-build').classList.toggle('on', build);
+  $('panel')?.classList.toggle('mode-build', build);   // каталог ниже в конструкторе
   $('mode-note').hidden = !build;
   $('hint').innerHTML = build ? BUILD_HINT : VIEW_HINT;
   pokeHint();
+  schedulePersist();
 
   constructor.setEnabled(build);
   if (build) {
@@ -689,6 +764,143 @@ function makeNumInput(c, fmt, getValue, onValue) {
   });
   num.addEventListener('keydown', (e) => { if (e.key === 'Enter') num.blur(); });
   return num;
+}
+
+/* ---------------------------------------------- материалы модуля -- */
+
+const thumbCache = new Map();
+
+/** Миниатюра набора текстур (центральный квадрат albedo) в dataURL, с кэшем. */
+async function textureThumbURL(key) {
+  if (thumbCache.has(key)) return thumbCache.get(key);
+  const loaded = await loadTextureSet(key);
+  const src = loaded.albedoCanvas;
+  if (!src) return '';
+  const S = 68;
+  const cv = document.createElement('canvas');
+  cv.width = S; cv.height = S;
+  const side = Math.min(src.width, src.height);
+  cv.getContext('2d').drawImage(src, (src.width - side) / 2, (src.height - side) / 2, side, side, 0, 0, S, S);
+  const url = cv.toDataURL('image/png');
+  thumbCache.set(key, url);
+  return url;
+}
+
+async function fillTextureThumb(img, key) {
+  try {
+    const url = await textureThumbURL(key);
+    if (url && img.isConnected) img.src = url;
+  } catch { /* миниатюра необязательна */ }
+}
+
+/** Наборы для слота: для решётки — тот же список, что в общем блоке (alpha). */
+function setsForSlot(slot, info) {
+  if (slot === 'grate') return setsAlpha();
+  const kinds = info.kinds || [info.kind];
+  return Object.keys(TEXTURE_SETS).filter((k) => kinds.includes(TEXTURE_SETS[k].kind));
+}
+
+/**
+ * Секция «Материалы» активной партии: по строке на слот — миниатюра, бейдж
+ * своя/общая, выбор набора и сброс к общей. Общие наборы живут ниже в
+ * «Общих текстурах»; здесь только переопределения для текущего модуля.
+ */
+function buildMaterialsSection() {
+  const box = $('materials-list');
+  if (!box) return;
+  const part = partById(state.part);
+  const slots = part.slots || [];
+  box.innerHTML = '';
+  if (!slots.length) {
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.textContent = 'У этой партии нет настраиваемых текстур.';
+    box.appendChild(p);
+    return;
+  }
+  const ov = state.overrides[state.part] || {};
+
+  for (const slot of slots) {
+    const info = SLOTS[slot];
+    if (!info) continue;
+    const sets = setsForSlot(slot, info);
+    if (!sets.length) continue;
+    const globalKey = state.common[info.global];
+    const globalLabel = TEXTURE_SETS[globalKey] ? TEXTURE_SETS[globalKey].label : globalKey;
+    const ownKey = ov[slot] || '';
+    const effectiveKey = ownKey || globalKey;
+
+    const row = document.createElement('div');
+    row.className = 'mat-row';
+
+    const img = document.createElement('img');
+    img.className = 'mat-thumb';
+    img.alt = '';
+    img.setAttribute('aria-hidden', 'true');
+    img.title = TEXTURE_SETS[effectiveKey] ? TEXTURE_SETS[effectiveKey].label : effectiveKey;
+    fillTextureThumb(img, effectiveKey);
+
+    const main = document.createElement('div');
+    main.className = 'mat-main';
+    const labelRow = document.createElement('div');
+    labelRow.className = 'mat-label';
+    const labelText = document.createElement('span');
+    labelText.textContent = info.label;
+    const badge = document.createElement('span');
+    badge.className = 'mat-badge' + (ownKey ? ' own' : '');
+    badge.textContent = ownKey ? 'своя' : 'общая';
+    labelRow.append(labelText, badge);
+
+    const sel = document.createElement('select');
+    sel.innerHTML = `<option value="">Общая: ${globalLabel}</option>`
+      + sets.map((k) => `<option value="${k}">${TEXTURE_SETS[k].label}</option>`).join('');
+    sel.value = ownKey;
+    sel.setAttribute('aria-label', info.label + ' (текстура модуля)');
+    sel.addEventListener('change', () => {
+      if (!state.overrides[state.part]) state.overrides[state.part] = {};
+      if (sel.value) state.overrides[state.part][slot] = sel.value;
+      else delete state.overrides[state.part][slot];
+      buildMaterialsSection();
+      rebuild();
+    });
+    main.append(labelRow, sel);
+    if (ownKey) {
+      const meta = document.createElement('div');
+      meta.className = 'mat-meta';
+      meta.textContent = `общая: ${globalLabel}`;
+      main.appendChild(meta);
+    }
+    row.append(img, main);
+
+    if (ownKey) {
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'mat-reset';
+      reset.textContent = '↺';
+      reset.title = `Сбросить «${info.label}» к общей текстуре`;
+      reset.setAttribute('aria-label', reset.title);
+      reset.addEventListener('click', () => {
+        if (state.overrides[state.part]) delete state.overrides[state.part][slot];
+        buildMaterialsSection();
+        rebuild();
+      });
+      row.appendChild(reset);
+    }
+    box.appendChild(row);
+  }
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = '↺ Сбросить все текстуры модуля';
+  btn.style.marginTop = '4px';
+  btn.style.width = '100%';
+  btn.disabled = !Object.keys(ov).length;
+  btn.addEventListener('click', () => {
+    delete state.overrides[state.part];
+    buildMaterialsSection();
+    rebuild();
+  });
+  box.appendChild(btn);
 }
 
 /** Строит контролы активной партии по спецификации из реестра. */
@@ -775,56 +987,8 @@ function buildControls() {
   };
   box.appendChild(resetBtn);
 
-  // ---- выбор текстур под конкретный модуль ----
-  const slots = part.slots || [];
-  if (slots.length) {
-    const title = document.createElement('h2');
-    title.textContent = 'Текстуры модуля';
-    box.appendChild(title);
-
-    const ov = state.overrides[state.part] || {};
-
-    for (const slot of slots) {
-      const info = SLOTS[slot];
-      if (!info) continue;
-      const kinds = info.kinds || [info.kind];
-      const sets = Object.keys(TEXTURE_SETS).filter((k) => kinds.includes(TEXTURE_SETS[k].kind));
-      if (!sets.length) continue;
-
-      const row = document.createElement('div');
-      row.className = 'row';
-      row.innerHTML = `<label>${info.label}</label>`;
-
-      const sel = document.createElement('select');
-      const globalKey = state.common[info.global];
-      const globalLabel = TEXTURE_SETS[globalKey] ? TEXTURE_SETS[globalKey].label : globalKey;
-      sel.innerHTML = `<option value="">Общая: ${globalLabel}</option>`
-        + sets.map((k) => `<option value="${k}">${TEXTURE_SETS[k].label}</option>`).join('');
-      sel.value = ov[slot] || '';
-      sel.setAttribute('aria-label', info.label + ' (текстура модуля)');
-      sel.addEventListener('change', () => {
-        if (!state.overrides[state.part]) state.overrides[state.part] = {};
-        if (sel.value) state.overrides[state.part][slot] = sel.value;
-        else delete state.overrides[state.part][slot];
-        buildControls();      // обновить список и кнопку сброса
-        rebuild();
-      });
-      row.appendChild(sel);
-      box.appendChild(row);
-    }
-
-    // кнопка сброса переопределений этого модуля
-    const btn = document.createElement('button');
-    btn.textContent = '↺ Сбросить текстуры модуля';
-    btn.style.marginTop = '8px';
-    btn.disabled = !Object.keys(ov).length;
-    btn.onclick = () => {
-      delete state.overrides[state.part];
-      buildControls();
-      rebuild();
-    };
-    box.appendChild(btn);
-  }
+  // материалы модуля — отдельной секцией ниже параметров (buildMaterialsSection)
+  buildMaterialsSection();
 
   // переключатель «Панель» — только партиям с решёткой
   $('panel-mode-block').style.display = part.usesPanel ? '' : 'none';
@@ -832,40 +996,149 @@ function buildControls() {
   $('building-block').style.display = part.building ? '' : 'none';
 }
 
-function fillParts(filter = '') {
-  fillGroupedSelect($('part'), filter);
-  if ($('part').querySelector(`option[value="${state.part}"]`)) $('part').value = state.part;
-  updateSearchMeta('part-count', 'part-clear', filter);
+/* ------------------------------------------------------------ каталог -- */
+
+const CATALOG_PREFS_KEY = 'metalparts.catalog.v1';
+let catalogPrefs = { favorites: [], recent: [], collapsedGroups: [] };
+try {
+  const raw = JSON.parse(localStorage.getItem(CATALOG_PREFS_KEY) || 'null');
+  if (raw && typeof raw === 'object') {
+    const valid = (arr) => (Array.isArray(arr) ? arr.filter((id) => PARTS.some((p) => p.id === id)) : []);
+    catalogPrefs = {
+      favorites: valid(raw.favorites),
+      recent: valid(raw.recent),
+      collapsedGroups: Array.isArray(raw.collapsedGroups) ? raw.collapsedGroups.filter((g) => typeof g === 'string') : [],
+    };
+  }
+} catch { /* каталог без сохранённых предпочтений */ }
+const collapsedGroups = new Set(catalogPrefs.collapsedGroups);
+
+function saveCatalogPrefs() {
+  catalogPrefs.collapsedGroups = [...collapsedGroups];
+  try { localStorage.setItem(CATALOG_PREFS_KEY, JSON.stringify(catalogPrefs)); } catch { /* недоступен */ }
 }
 
-/** Каталог конструктора — те же партии, сгруппированные по разделам. */
-function fillBuildCatalog(filter = '') {
-  fillGroupedSelect($('build-part'), filter);
-  if ($('build-part').querySelector(`option[value="${state.part}"]`)) $('build-part').value = state.part;
-  updateSearchMeta('build-count', 'build-clear-filter', filter);
+function markRecent(id) {
+  catalogPrefs.recent = [id, ...catalogPrefs.recent.filter((x) => x !== id)].slice(0, 8);
+  saveCatalogPrefs();
 }
 
-/** Сколько партий находит фильтр +meta-строка под поиском (счётчик и кнопка сброса). */
-function updateSearchMeta(countId, clearId, filter) {
-  const q = (filter || '').trim().toLowerCase();
-  const n = PARTS.filter((p) => !q || `${p.label} ${p.id}`.toLowerCase().includes(q)).length;
-  const cnt = $(countId);
-  if (cnt) cnt.textContent = !q ? '' : (n ? `${n} из ${PARTS.length}` : 'ничего не найдено');
-  const clr = $(clearId);
+function toggleFavorite(id) {
+  const i = catalogPrefs.favorites.indexOf(id);
+  if (i >= 0) catalogPrefs.favorites.splice(i, 1);
+  else catalogPrefs.favorites.unshift(id);
+  saveCatalogPrefs();
+  renderCatalog();
+  document.querySelector(`button[data-star="${id}"]`)?.focus({ preventScroll: true });
+}
+
+/** Единый каталог обоих режимов: группы, избранное («★») и недавние, фильтр сверху. */
+function renderCatalog() {
+  const box = $('catalog-list');
+  if (!box) return;
+  const q = ($('catalog-filter')?.value || '').trim().toLowerCase();
+  const matches = (p) => !q || `${p.label} ${p.id} ${p.group}`.toLowerCase().includes(q);
+  box.innerHTML = '';
+
+  const makeItem = (p) => {
+    const row = document.createElement('div');
+    row.className = 'cat-row';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cat-item' + (p.id === state.part ? ' on' : '');
+    btn.dataset.part = p.id;
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', p.id === state.part ? 'true' : 'false');
+    const name = document.createElement('span');
+    name.textContent = p.label;
+    const cid = document.createElement('span');
+    cid.className = 'cid';
+    cid.textContent = p.id;
+    btn.append(name, cid);
+    btn.title = `${p.label} (${p.id})`;
+    btn.addEventListener('click', () => selectPart(p.id));
+    const fav = catalogPrefs.favorites.includes(p.id);
+    const star = document.createElement('button');
+    star.type = 'button';
+    star.className = 'cat-star' + (fav ? ' fav' : '');
+    star.textContent = fav ? '★' : '☆';
+    star.dataset.star = p.id;
+    star.title = fav ? 'Убрать из избранного' : 'В избранное';
+    star.setAttribute('aria-label', `${star.title}: ${p.label}`);
+    star.addEventListener('click', () => toggleFavorite(p.id));
+    row.append(btn, star);
+    return row;
+  };
+
+  const appendSection = (title, parts, collapsible) => {
+    if (!parts.length) return 0;
+    const collapsed = collapsible && collapsedGroups.has(title);
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'cat-group-head';
+    head.dataset.catGroup = title;
+    head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    const cap = document.createElement('span');
+    cap.textContent = `${collapsed ? '▸' : '▾'} ${title}`;
+    const cnt = document.createElement('span');
+    cnt.className = 'cnt';
+    cnt.textContent = String(parts.length);
+    head.append(cap, cnt);
+    if (collapsible) {
+      head.addEventListener('click', () => {
+        if (collapsedGroups.has(title)) collapsedGroups.delete(title);
+        else collapsedGroups.add(title);
+        saveCatalogPrefs();
+        renderCatalog();
+        document.querySelector(`button[data-cat-group="${title}"]`)?.focus({ preventScroll: true });
+      });
+    }
+    box.appendChild(head);
+    if (!collapsed) for (const p of parts) box.appendChild(makeItem(p));
+    return parts.length;
+  };
+
+  let total = 0;
+  if (!q) {
+    const byId = (id) => PARTS.find((p) => p.id === id);
+    total += appendSection('Избранное', catalogPrefs.favorites.map(byId).filter(Boolean), false);
+    total += appendSection('Недавние', catalogPrefs.recent.map(byId).filter(Boolean), false);
+  }
+  for (const gr of partGroups()) {
+    total += appendSection(gr, PARTS.filter((p) => p.group === gr && matches(p)), true);
+  }
+  if (!total) {
+    const empty = document.createElement('div');
+    empty.className = 'cat-empty';
+    empty.textContent = 'ничего не найдено — измените запрос';
+    box.appendChild(empty);
+  }
+
+  const cnt = $('catalog-count');
+  if (cnt) cnt.textContent = !q ? '' : (total ? `${total} из ${PARTS.length}` : 'ничего не найдено');
+  const clr = $('catalog-clear');
   if (clr) clr.hidden = !q;
 }
 
-/** Селект партий с optgroup по разделам и фильтром по названию/id. */
-function fillGroupedSelect(el, filter) {
-  const q = filter.trim().toLowerCase();
-  const html = partGroups().map((gr) => {
-    const opts = PARTS.filter((p) => p.group === gr)
-      .filter((p) => !q || `${p.label} ${p.id}`.toLowerCase().includes(q))
-      .map((p) => `<option value="${p.id}">${p.label}</option>`)
-      .join('');
-    return opts ? `<optgroup label="${gr}">${opts}</optgroup>` : '';
-  }).join('');
-  el.innerHTML = html || '<option value="" disabled>ничего не найдено</option>';
+/** Прокрутить каталог к выбранной партии (восстановление на старте). */
+function scrollSelectedCatalogItem() {
+  document.querySelector('#catalog-list .cat-item.on')?.scrollIntoView({ block: 'nearest' });
+}
+
+/** Выбор партии из каталога: в Библиотеке — осмотр, в Конструкторе — кисть. */
+function selectPart(id) {
+  if (!PARTS.some((p) => p.id === id)) return;
+  state.part = id;
+  markRecent(id);
+  renderCatalog();
+  if (state.mode === 'build') {
+    pickBrush(id);
+  } else {
+    state.fitOnNext = true;
+    buildControls();
+    rebuild();
+  }
+  schedulePersist();
 }
 
 function fillSelect(id, keys, labels) {
@@ -873,8 +1146,7 @@ function fillSelect(id, keys, labels) {
   el.innerHTML = keys.map((k, i) => `<option value="${k}">${labels[i]}</option>`).join('');
 }
 
-fillParts();
-fillBuildCatalog();
+renderCatalog();
 
 // Селекты текстур заполняются после подхвата манифеста (новые паки
 // из assets/textures/ попадают в списки без правки кода).
@@ -910,16 +1182,13 @@ const setsAlpha = () => Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].
   $('wall-set').value = state.common.wallSet;
   $('floor-set').value = state.common.floorSet;
   $('neon-color').value = state.common.neonColor;
+  buildMaterialsSection();   // списки наборов могли дополниться дискавери
 })();
 
 $('panel-mode').value = state.common.panelMode;
-
-$('part').addEventListener('change', () => {
-  state.part = $('part').value;
-  state.fitOnNext = true;
-  buildControls();
-  rebuild();
-});
+$('bloom').checked = state.common.bloom;
+$('bloom-strength').value = state.common.bloomStrength;
+$('bloom-strength-val').textContent = state.common.bloomStrength.toFixed(2);
 
 $('btn-fit').addEventListener('click', () => {
   state.fitOnNext = true;
@@ -972,11 +1241,13 @@ $('floor-set').addEventListener('change', () => {
 });
 $('bloom').addEventListener('change', () => {
   state.common.bloom = $('bloom').checked;
+  schedulePersist();
 });
 $('bloom-strength').addEventListener('input', () => {
   state.common.bloomStrength = parseFloat($('bloom-strength').value);
   $('bloom-strength-val').textContent = state.common.bloomStrength.toFixed(2);
   if (bloomPass) bloomPass.strength = state.common.bloomStrength;
+  schedulePersist();
 });
 
 for (const [id, key] of [['grate-tile', 'grateTile'], ['frame-tile', 'frameTile']]) {
@@ -1011,8 +1282,7 @@ async function pickBrush(partId) {
 $('mode-view').addEventListener('click', () => setMode('view'));
 $('mode-build').addEventListener('click', () => setMode('build'));
 
-$('build-part').addEventListener('change', () => pickBrush($('build-part').value));
-$('build-add').addEventListener('click', () => pickBrush($('build-part').value));
+$('build-add').addEventListener('click', () => pickBrush(state.part));
 $('build-rot-l').addEventListener('click', () => constructor.rotate(-1));
 $('build-rot-r').addEventListener('click', () => constructor.rotate(1));
 $('build-up').addEventListener('click', () => constructor.lift(0.25));
@@ -1135,18 +1405,11 @@ $('btn-shot').onclick = async () => {
 
 /* ------------------------------------------------- фильтры каталогов -- */
 
-$('part-filter').addEventListener('input', (e) => fillParts(e.target.value));
-$('build-part-filter').addEventListener('input', (e) => fillBuildCatalog(e.target.value));
-
-$('part-clear').addEventListener('click', () => {
-  $('part-filter').value = '';
-  fillParts('');
-  $('part-filter').focus();
-});
-$('build-clear-filter').addEventListener('click', () => {
-  $('build-part-filter').value = '';
-  fillBuildCatalog('');
-  $('build-part-filter').focus();
+$('catalog-filter').addEventListener('input', () => renderCatalog());
+$('catalog-clear').addEventListener('click', () => {
+  $('catalog-filter').value = '';
+  renderCatalog();
+  $('catalog-filter').focus();
 });
 
 /* ------------------------------------------------ сворачивание панели -- */
@@ -1181,7 +1444,16 @@ setupComposer();
 $('boot').style.display = 'none';
 $('busy').textContent = 'Загружаем PBR-текстуры...';
 $('busy').style.display = 'block';
-rebuild().then(() => {
+(async () => {
+  // восстановление прошлого визита: сцена конструктора, затем режим и партия
+  if (restoredScene && restoredScene.modules.length) {
+    try { await constructor.load(restoredScene); }
+    catch (e) { console.error('restore scene', e); }
+  }
+  if (restoredMode === 'build') setMode('build');
+  scrollSelectedCatalogItem();
+  await rebuild();
+})().then(() => {
   $('busy').style.display = 'none';
 }).catch((e) => {
   console.error(e);
