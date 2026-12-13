@@ -26,6 +26,7 @@
   .panel-head { display:flex; align-items:flex-start; gap:8px; }
   .panel-head .titles { flex:1 1 auto; min-width:0; }
   #panel-toggle { flex:0 0 auto; padding:3px 8px; font-size:15px; line-height:1.2; }
+  #lang-toggle { flex:0 0 auto; padding:4px 8px; font-size:11px; font-weight:600; }
   #panel-open { position:fixed; top:14px; left:14px; z-index:11; }
   #panel-open[hidden] { display:none; }
   .panel h1 { margin:0 0 2px; font-size:15px; letter-spacing:.4px; color:#9fd3ff; }
@@ -207,6 +208,7 @@
       <h1>Металлоконструкции</h1>
       <p class="sub">three.js → сборка в Unity</p>
     </div>
+    <button id="lang-toggle" title="Switch language" aria-label="Switch language">EN</button>
     <button id="panel-toggle" title="Свернуть панель (Ctrl+B)" aria-label="Свернуть панель">«</button>
   </div>
 
@@ -392,20 +394,29 @@ window.addEventListener('error', function (e) {
   d += ' | file=' + (e.filename || '(нет)') + ':' + (e.lineno || '?');
   if (e.error && e.error.stack) d += ' | stack=' + String(e.error.stack).slice(0, 400);
   var b = document.getElementById('boot');
+  var isRu = false;
+  try { isRu = localStorage.getItem('metalparts.lang') === 'ru'; } catch (e2) { /* en */ }
   if (b) { b.style.display = 'flex'; b.style.flexDirection = 'column'; b.style.padding = '30px';
     b.style.textAlign = 'center';
-    b.innerHTML = '<b style="color:#ff8a7a">Ошибка запуска</b><br><code style="font-size:11px;'
+    b.innerHTML = '<b style="color:#ff8a7a">' + (isRu ? 'Ошибка запуска' : 'Launch error') + '</b><br><code style="font-size:11px;'
       + 'word-break:break-all;color:#cfe6f7">' + d + '</code>'; }
 }, true);
 window.addEventListener('unhandledrejection', function (e) {
   var b = document.getElementById('busy');
-  if (b) { b.style.display = 'block'; b.textContent = 'Ошибка промиса: ' + (e.reason && e.reason.message); }
+  var isRu2 = false;
+  try { isRu2 = localStorage.getItem('metalparts.lang') === 'ru'; } catch (e3) { /* en */ }
+  if (b) { b.style.display = 'block'; b.textContent = (isRu2 ? 'Ошибка промиса: ' : 'Promise error: ') + (e.reason && e.reason.message); }
 });
 if (location.protocol === 'file:') {
-  document.getElementById('boot').innerHTML =
-    '<div style="text-align:center;line-height:1.7">Открыто как файл (file://) — так не заработает.<br><br>' +
-    'Запусти сервер:<br><code>cd D:\\opencode\\three.js\\fence-demo<br>node server.mjs</code><br><br>' +
-    'и открой <b>http://localhost:8083</b></div>';
+  var isRu3 = false;
+  try { isRu3 = localStorage.getItem('metalparts.lang') === 'ru'; } catch (e4) { /* en */ }
+  document.getElementById('boot').innerHTML = isRu3
+    ? '<div style="text-align:center;line-height:1.7">Открыто как файл (file://) — так не заработает.<br><br>' +
+      'Запусти сервер:<br><code>cd D:\\opencode\\three.js\\fence-demo<br>node server.mjs</code><br><br>' +
+      'и открой <b>http://localhost:8083</b></div>'
+    : '<div style="text-align:center;line-height:1.7">Opened as a file (file://) — this will not work.<br><br>' +
+      'Start the server:<br><code>cd D:\\opencode\\three.js\\fence-demo<br>node server.mjs</code><br><br>' +
+      'and open <b>http://localhost:8083</b></div>';
 }
 </script>
 

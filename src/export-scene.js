@@ -7,6 +7,7 @@ import { loadTextureSet } from './materials.js';
 import { exportGLB, buildUnityPackage, canvasToPng } from './exporter.js';
 import { exportOBJ } from './obj-exporter.js';
 import { makeZip, download } from './zip.js';
+import { L } from './i18n.js';
 
 const MAT_NAME = {
   grate: 'Fence_Grate', frame: 'Fence_Frame',
@@ -63,7 +64,7 @@ export function registerExportButtons(deps) {
   }
 
   $('btn-unity').onclick = async () => {
-    $('busy').textContent = 'Готовим Unity-пакет...';
+    $('busy').textContent = L('Готовим Unity-пакет...');
     $('busy').style.display = 'block';
     let models = null;
     try {
@@ -98,7 +99,7 @@ export function registerExportButtons(deps) {
       download(await makeZip(files), `${name}-unity-package.zip`);
     } catch (e) {
       console.error(e);
-      $('busy').textContent = 'Ошибка экспорта: ' + e.message;
+      $('busy').textContent = L('Ошибка экспорта: ') + e.message;
       return;
     } finally {
       if (models) for (const m of models) disposeGroup(m.group);
@@ -107,7 +108,7 @@ export function registerExportButtons(deps) {
   };
 
   $('btn-obj').onclick = async () => {
-    $('busy').textContent = 'Готовим OBJ...';
+    $('busy').textContent = L('Готовим OBJ...');
     $('busy').style.display = 'block';
     let group = null;
     try {
@@ -141,7 +142,7 @@ export function registerExportButtons(deps) {
       download(await makeZip(files), `${name}-obj.zip`);
     } catch (e) {
       console.error(e);
-      $('busy').textContent = 'Ошибка экспорта: ' + e.message;
+      $('busy').textContent = L('Ошибка экспорта: ') + e.message;
       return;
     } finally {
       if (group) disposeGroup(group);
@@ -150,7 +151,7 @@ export function registerExportButtons(deps) {
   };
 
   $('btn-glb').onclick = async () => {
-    $('busy').textContent = 'Готовим GLB...';
+    $('busy').textContent = L('Готовим GLB...');
     $('busy').style.display = 'block';
     try {
       const building = state.mode === 'build' && constructor.count > 0;
@@ -160,7 +161,7 @@ export function registerExportButtons(deps) {
       download(blob, `${name}.glb`);
     } catch (e) {
       console.error(e);
-      $('busy').textContent = 'Ошибка экспорта: ' + e.message;
+      $('busy').textContent = L('Ошибка экспорта: ') + e.message;
       return;
     }
     $('busy').style.display = 'none';
@@ -193,7 +194,7 @@ export function registerExportButtons(deps) {
         ta.remove();
       } catch { ok = false; }
     }
-    $('busy').textContent = ok ? 'Конфиг библиотеки скопирован в буфер' : 'Скопируйте вручную: ' + cfg;
+    $('busy').textContent = ok ? L('Конфиг библиотеки скопирован в буфер') : L('Скопируйте вручную: ') + cfg;
     $('busy').style.display = 'block';
     setTimeout(() => { $('busy').style.display = 'none'; }, 2200);
   };

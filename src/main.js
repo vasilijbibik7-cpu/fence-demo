@@ -20,6 +20,7 @@ import { createGround } from './ground.js';
 import { download } from './zip.js';
 import { Constructor } from './constructor.js';
 import { registerExportButtons } from './export-scene.js';
+import { L, getLang, setLang, applyI18n } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -426,13 +427,13 @@ async function rebuild() {
   const stats = current.userData.stats;
   // пометка: какие текстуры применены к этому модулю
   const ov = state.overrides[state.part] || {};
-  const own = Object.entries(ov).map(([slot, key]) => `${SLOTS[slot].label}: ${TEXTURE_SETS[key].label}`);
+  const own = Object.entries(ov).map(([slot, key]) => `${L(SLOTS[slot].label)}: ${L(TEXTURE_SETS[key].label)}`);
   $('stat').innerHTML =
-    `<b>${part.label}</b><br>мешей: <b>${stats.meshes}</b> · треугольников: <b>${stats.tris.toLocaleString('ru')}</b>`
-    + `<br>габарит: <b>${size.x.toFixed(2)}×${size.y.toFixed(2)}×${size.z.toFixed(2)} м</b>`
+    `<b>${L(part.label)}</b><br>${L('мешей')}: <b>${stats.meshes}</b> · ${L('треугольников')}: <b>${stats.tris.toLocaleString(getLang() === 'ru' ? 'ru' : 'en-US')}</b>`
+    + `<br>${L('габарит')}: <b>${size.x.toFixed(2)}×${size.y.toFixed(2)}×${size.z.toFixed(2)} ${L('м')}</b>`
     + (own.length ? `<br><span style="color:#8fd0ff">${own.join('<br>')}</span>` : '');
   $('cell').textContent = state.common.grateTile
-    ? `≈ ${(state.common.grateTile / (TEXTURE_SETS[state.common.grateSet].cells) * 100).toFixed(1)} см`
+    ? `≈ ${(state.common.grateTile / (TEXTURE_SETS[state.common.grateSet].cells) * 100).toFixed(1)} ${L('см')}`
     : '—';
   buildMaterialsSection();   // подписи/миниатюры могли смениться с общими текстурами
   schedulePersist();
@@ -494,26 +495,26 @@ function updateBuildHud() {
     const b = $(id);
     if (b) b.disabled = !sel;
   }
-  let html = `Модулей: <b>${n}</b>`;
+  let html = `${L('Модулей')}: <b>${n}</b>`;
   if (sel) {
     const st = sel.group.userData.stats || { meshes: 0, tris: 0 };
     const size = sel.box.getSize(new THREE.Vector3());
-    html += `<br><b>${sel.label}</b>`
-      + `<br>мешей: <b>${st.meshes}</b> · тр: <b>${st.tris.toLocaleString('ru')}</b>`
-      + `<br>${size.x.toFixed(1)}×${size.y.toFixed(1)}×${size.z.toFixed(1)} м`
-      + `<br>Y: <b>${sel.y.toFixed(2)}</b> м · ${Math.round(THREE.MathUtils.radToDeg(sel.ry))}°`;
+    html += `<br><b>${L(sel.label)}</b>`
+      + `<br>${L('мешей')}: <b>${st.meshes}</b> · ${L('тр.')}: <b>${st.tris.toLocaleString(getLang() === 'ru' ? 'ru' : 'en-US')}</b>`
+      + `<br>${size.x.toFixed(1)}×${size.y.toFixed(1)}×${size.z.toFixed(1)} ${L('м')}`
+      + `<br>Y: <b>${sel.y.toFixed(2)}</b> ${L('м')} · ${Math.round(THREE.MathUtils.radToDeg(sel.ry))}°`;
   } else {
-    html += `<br><span class="dim">кликните модуль на сцене</span>`;
+    html += `<br><span class="dim">${L('кликните модуль на сцене')}</span>`;
   }
   const el = $('build-stats');
   if (el) el.innerHTML = html;
   if (state.mode === 'build') {
-    $('stat').innerHTML = `<b>Конструктор</b><br>${html}`;
+    $('stat').innerHTML = `<b>${L('Конструктор')}</b><br>${html}`;
     applySceneSun();
   }
 }
 
-const VIEW_HINT = '<kbd>ЛКМ</kbd> вращение · <kbd>колесо</kbd> зум · <kbd>ПКМ</kbd> панорама';
+const viewHint = () => `<kbd>${L('ЛКМ')}</kbd> ${L('вращение')} · <kbd>${L('колесо')}</kbd> ${L('зум')} · <kbd>${L('ПКМ')}</kbd> ${L('панорама')}`;
 
 /* ---------------------------------------- параметры выбранного модуля -- */
 
@@ -548,12 +549,12 @@ function buildSelectedParams() {
     const fmt = (v) => (c.fmt === 0 ? String(v) : v.toFixed(c.fmt ?? 2));
 
     if (c.type === 'checkbox') {
-      row.innerHTML = `<label>${c.label}</label>`;
+      row.innerHTML = `<label>${L(c.label)}</label>`;
       const input = document.createElement('input');
       input.type = 'checkbox';
       input.checked = !!entry.opts[c.key];
       input.style.width = 'auto';
-      input.setAttribute('aria-label', c.label);
+      input.setAttribute('aria-label', L(c.label));
       input.addEventListener('change', () => {
         if (paramPre === null) paramPre = constructor.snapshot();
         entry.opts[c.key] = input.checked;
@@ -567,11 +568,11 @@ function buildSelectedParams() {
     }
 
     if (c.type === 'select') {
-      row.innerHTML = `<label>${c.label}</label>`;
+      row.innerHTML = `<label>${L(c.label)}</label>`;
       const sel = document.createElement('select');
-      sel.innerHTML = c.options.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+      sel.innerHTML = c.options.map(([v, l]) => `<option value="${v}">${L(l)}</option>`).join('');
       sel.value = String(entry.opts[c.key]);
-      sel.setAttribute('aria-label', c.label);
+      sel.setAttribute('aria-label', L(c.label));
       sel.addEventListener('change', () => {
         if (paramPre === null) paramPre = constructor.snapshot();
         const num = Number(sel.value);
@@ -586,11 +587,11 @@ function buildSelectedParams() {
     }
 
     // range + числовой инпут: пока тянут — живая пересборка; на отпускании — один шаг истории
-    row.innerHTML = `<label>${c.label}</label>`;
+    row.innerHTML = `<label>${L(c.label)}</label>`;
     const input = document.createElement('input');
     input.type = 'range';
     input.min = c.min; input.max = c.max; input.step = c.step; input.value = entry.opts[c.key];
-    input.setAttribute('aria-label', c.label);
+    input.setAttribute('aria-label', L(c.label));
     const num = makeNumInput(c, fmt, () => entry.opts[c.key], (v) => {
       if (paramPre === null) paramPre = constructor.snapshot();
       entry.opts[c.key] = v;
@@ -614,7 +615,7 @@ function buildSelectedParams() {
   }
 
   resetEntryBtn = document.createElement('button');
-  resetEntryBtn.textContent = '↺ Сбросить параметры';
+  resetEntryBtn.textContent = L('↺ Сбросить параметры');
   resetEntryBtn.style.marginTop = '8px';
   resetEntryBtn.style.width = '100%';
   resetEntryBtn.disabled = optsAtDefaults(entry.part, entry.opts);
@@ -630,7 +631,7 @@ function buildSelectedParams() {
   const note = document.createElement('p');
   note.className = 'note';
   note.style.marginTop = '8px';
-  note.textContent = 'Параметры применяются к выбранному модулю на месте: позиция и поворот сохраняются.';
+  note.textContent = L('Параметры применяются к выбранному модулю на месте: позиция и поворот сохраняются.');
   box.appendChild(note);
 }
 
@@ -655,7 +656,7 @@ function updateBuildList() {
   });
 
   if (!groups.size) {
-    el.innerHTML = '<div class="empty">сцена пуста — выберите модуль в каталоге и кликните по земле</div>';
+    el.innerHTML = `<div class="empty">${L('сцена пуста — выберите модуль в каталоге и кликните по земле')}</div>`;
     return;
   }
   const selKey = constructor.selected ? (constructor.selected.label || constructor.selected.part) : null;
@@ -663,8 +664,8 @@ function updateBuildList() {
   for (const g of groups.values()) {
     const row = document.createElement('div');
     row.className = 'brow' + (g.label === selKey ? ' on' : '');
-    row.innerHTML = `<span>${g.label}</span><span class="cnt">×${g.count}</span>`;
-    row.title = 'Клик — выбрать модуль и навести камеру (F)';
+    row.innerHTML = `<span>${L(g.label)}</span><span class="cnt">×${g.count}</span>`;
+    row.title = L('Клик — выбрать модуль и навести камеру (F)');
     row.onclick = () => {
       constructor.select(g.first);
       constructor.focusSelected();
@@ -672,11 +673,11 @@ function updateBuildList() {
     el.appendChild(row);
   }
 }
-const BUILD_HINT = '<kbd>ЛКМ</kbd> поставить · зажал и ведёшь — цепочка · забор и стены — линией клик-клик по углам · плитку из трея можно тянуть на поле · '
-  + '<kbd>WASD</kbd> панорама · <kbd>T</kbd> вид сверху · <kbd>Q</kbd><kbd>E</kbd> поворот · '
-  + '<kbd>Ctrl</kbd>+<kbd>D</kbd> дубль · <kbd>Ctrl</kbd>+<kbd>Z</kbd> отмена · '
-  + '<kbd>F</kbd> фокус · <kbd>Alt</kbd> без привязки · '
-  + '<kbd>Delete</kbd> удалить · <kbd>Esc</kbd> отмена · <kbd>ПКМ</kbd> камера';
+const buildHint = () => `<kbd>${L('ЛКМ')}</kbd> ${L('поставить')} · ${L('зажал и ведёшь — цепочка')} · ${L('забор и стены — линией клик-клик по углам')} · ${L('плитку из трея можно тянуть на поле')} · `
+  + `<kbd>WASD</kbd> ${L('панорама')} · <kbd>T</kbd> ${L('вид сверху')} · <kbd>Q</kbd><kbd>E</kbd> ${L('поворот')} · `
+  + `<kbd>Ctrl</kbd>+<kbd>D</kbd> ${L('дубль')} · <kbd>Ctrl</kbd>+<kbd>Z</kbd> ${L('отмена')} · `
+  + `<kbd>F</kbd> ${L('фокус')} · <kbd>Alt</kbd> ${L('без привязки')} · `
+  + `<kbd>Delete</kbd> ${L('удалить')} · <kbd>Esc</kbd> ${L('отмена')} · <kbd>${L('ПКМ')}</kbd> ${L('камера')}`;
 
 let hintTimer = 0;
 /** Показать подсказку и приглушить через 12 с (наведение вернёт полную яркость). */
@@ -705,7 +706,7 @@ function setMode(mode) {
   if ($('tray')) $('tray').hidden = !build;
   if (build) renderTray();
   $('mode-note').hidden = !build;
-  $('hint').innerHTML = build ? BUILD_HINT : VIEW_HINT;
+  $('hint').innerHTML = build ? buildHint() : viewHint();
   pokeHint();
   schedulePersist();
 
@@ -758,8 +759,8 @@ function makeNumInput(c, fmt, getValue, onValue) {
   num.className = 'num';
   num.min = c.min; num.max = c.max; num.step = c.step;
   num.value = fmt(getValue());
-  num.setAttribute('aria-label', c.label + ', значение');
-  num.title = 'Точное значение (Enter — применить)';
+  num.setAttribute('aria-label', L(c.label) + L(', значение'));
+  num.title = L('Точное значение (Enter — применить)');
   num.addEventListener('change', () => {
     let v = parseFloat(num.value);
     if (Number.isNaN(v)) { num.value = fmt(getValue()); return; }
@@ -820,7 +821,7 @@ function buildMaterialsSection() {
   if (!slots.length) {
     const p = document.createElement('p');
     p.className = 'note';
-    p.textContent = 'У этой партии нет настраиваемых текстур.';
+    p.textContent = L('У этой партии нет настраиваемых текстур.');
     box.appendChild(p);
     return;
   }
@@ -851,17 +852,17 @@ function buildMaterialsSection() {
     const labelRow = document.createElement('div');
     labelRow.className = 'mat-label';
     const labelText = document.createElement('span');
-    labelText.textContent = info.label;
+    labelText.textContent = L(info.label);
     const badge = document.createElement('span');
     badge.className = 'mat-badge' + (ownKey ? ' own' : '');
-    badge.textContent = ownKey ? 'своя' : 'общая';
+    badge.textContent = ownKey ? L('своя') : L('общая');
     labelRow.append(labelText, badge);
 
     const sel = document.createElement('select');
-    sel.innerHTML = `<option value="">Общая: ${globalLabel}</option>`
-      + sets.map((k) => `<option value="${k}">${TEXTURE_SETS[k].label}</option>`).join('');
+    sel.innerHTML = `<option value="">${L('Общая')}: ${L(globalLabel)}</option>`
+      + sets.map((k) => `<option value="${k}">${L(TEXTURE_SETS[k].label)}</option>`).join('');
     sel.value = ownKey;
-    sel.setAttribute('aria-label', info.label + ' (текстура модуля)');
+    sel.setAttribute('aria-label', `${L(info.label)} (${L('текстура модуля')})`);
     sel.addEventListener('change', () => {
       if (!state.overrides[state.part]) state.overrides[state.part] = {};
       if (sel.value) state.overrides[state.part][slot] = sel.value;
@@ -873,7 +874,7 @@ function buildMaterialsSection() {
     if (ownKey) {
       const meta = document.createElement('div');
       meta.className = 'mat-meta';
-      meta.textContent = `общая: ${globalLabel}`;
+      meta.textContent = `${L('общая')}: ${L(globalLabel)}`;
       main.appendChild(meta);
     }
     row.append(img, main);
@@ -883,7 +884,7 @@ function buildMaterialsSection() {
       reset.type = 'button';
       reset.className = 'mat-reset';
       reset.textContent = '↺';
-      reset.title = `Сбросить «${info.label}» к общей текстуре`;
+      reset.title = `${L('Сбросить')} «${L(info.label)}» ${L('к общей текстуре')}`;
       reset.setAttribute('aria-label', reset.title);
       reset.addEventListener('click', () => {
         if (state.overrides[state.part]) delete state.overrides[state.part][slot];
@@ -897,7 +898,7 @@ function buildMaterialsSection() {
 
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.textContent = '↺ Сбросить все текстуры модуля';
+  btn.textContent = L('↺ Сбросить все текстуры модуля');
   btn.style.marginTop = '4px';
   btn.style.width = '100%';
   btn.disabled = !Object.keys(ov).length;
@@ -921,12 +922,12 @@ function buildControls() {
     const val = state.parts[state.part][c.key];
 
     if (c.type === 'checkbox') {
-      row.innerHTML = `<label>${c.label}</label>`;
+      row.innerHTML = `<label>${L(c.label)}</label>`;
       const input = document.createElement('input');
       input.type = 'checkbox';
       input.checked = !!val;
       input.style.width = 'auto';
-      input.setAttribute('aria-label', c.label);
+      input.setAttribute('aria-label', L(c.label));
       input.addEventListener('change', () => {
         state.parts[state.part][c.key] = input.checked;
         resetBtn.disabled = false;
@@ -938,11 +939,11 @@ function buildControls() {
     }
 
     if (c.type === 'select') {
-      row.innerHTML = `<label>${c.label}</label>`;
+      row.innerHTML = `<label>${L(c.label)}</label>`;
       const sel = document.createElement('select');
-      sel.innerHTML = c.options.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+      sel.innerHTML = c.options.map(([v, l]) => `<option value="${v}">${L(l)}</option>`).join('');
       sel.value = String(val);
-      sel.setAttribute('aria-label', c.label);
+      sel.setAttribute('aria-label', L(c.label));
       sel.addEventListener('change', () => {
         const raw = sel.value;
         const num = Number(raw);
@@ -957,11 +958,11 @@ function buildControls() {
 
     // range + числовой инпут для точного значения
     const fmt = (v) => (c.fmt === 0 ? String(v) : v.toFixed(c.fmt ?? 2));
-    row.innerHTML = `<label>${c.label}</label>`;
+    row.innerHTML = `<label>${L(c.label)}</label>`;
     const input = document.createElement('input');
     input.type = 'range';
     input.min = c.min; input.max = c.max; input.step = c.step; input.value = val;
-    input.setAttribute('aria-label', c.label);
+    input.setAttribute('aria-label', L(c.label));
     const num = makeNumInput(c, fmt, () => state.parts[state.part][c.key], (v) => {
       state.parts[state.part][c.key] = v;
       input.value = v;
@@ -982,7 +983,7 @@ function buildControls() {
 
   // сброс параметров партии к дефолтам реестра
   const resetBtn = document.createElement('button');
-  resetBtn.textContent = '↺ Сбросить параметры';
+  resetBtn.textContent = L('↺ Сбросить параметры');
   resetBtn.style.marginTop = '8px';
   resetBtn.style.width = '100%';
   resetBtn.disabled = optsAtDefaults(state.part, state.parts[state.part]);
@@ -1057,7 +1058,7 @@ function renderCatalog() {
     btn.setAttribute('role', 'option');
     btn.setAttribute('aria-selected', p.id === state.part ? 'true' : 'false');
     const name = document.createElement('span');
-    name.textContent = p.label;
+    name.textContent = L(p.label);
     const cid = document.createElement('span');
     cid.className = 'cid';
     cid.textContent = p.id;
@@ -1070,8 +1071,8 @@ function renderCatalog() {
     star.className = 'cat-star' + (fav ? ' fav' : '');
     star.textContent = fav ? '★' : '☆';
     star.dataset.star = p.id;
-    star.title = fav ? 'Убрать из избранного' : 'В избранное';
-    star.setAttribute('aria-label', `${star.title}: ${p.label}`);
+    star.title = fav ? L('Убрать из избранного') : L('В избранное');
+    star.setAttribute('aria-label', `${star.title}: ${L(p.label)}`);
     star.addEventListener('click', () => toggleFavorite(p.id));
     row.append(btn, star);
     return row;
@@ -1086,7 +1087,7 @@ function renderCatalog() {
     head.dataset.catGroup = title;
     head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
     const cap = document.createElement('span');
-    cap.textContent = `${collapsed ? '▸' : '▾'} ${title}`;
+    cap.textContent = `${collapsed ? '▸' : '▾'} ${L(title)}`;
     const cnt = document.createElement('span');
     cnt.className = 'cnt';
     cnt.textContent = String(parts.length);
@@ -1117,12 +1118,12 @@ function renderCatalog() {
   if (!total) {
     const empty = document.createElement('div');
     empty.className = 'cat-empty';
-    empty.textContent = 'ничего не найдено — измените запрос';
+    empty.textContent = L('ничего не найдено — измените запрос');
     box.appendChild(empty);
   }
 
   const cnt = $('catalog-count');
-  if (cnt) cnt.textContent = !q ? '' : (total ? `${total} из ${PARTS.length}` : 'ничего не найдено');
+  if (cnt) cnt.textContent = !q ? '' : (total ? `${total} ${L('из')} ${PARTS.length}` : L('ничего не найдено'));
   const clr = $('catalog-clear');
   if (clr) clr.hidden = !q;
 }
@@ -1219,7 +1220,7 @@ function renderTrayCats() {
     const cnt = document.createElement('span');
     cnt.className = 'cnt';
     cnt.textContent = ' ' + trayPartsForCat(cat.id).length;
-    btn.append(document.createTextNode(`${cat.icon} ${cat.label}`), cnt);
+    btn.append(document.createTextNode(`${cat.icon} ${L(cat.label)}`), cnt);
     btn.addEventListener('click', () => {
       trayCat = cat.id;
       renderTrayCats();
@@ -1237,11 +1238,11 @@ function onRectPreviewInfo(info) {
   clearTimeout(rectTextTimer);
   if (!info) { updateTraySelected(); return; }
   if (info.done) {
-    const skipped = info.skipped ? ` · пропущено занятых: ${info.skipped}` : '';
-    el.textContent = `Готово: ${info.placed} плит · ${info.w.toFixed(1)}×${info.d.toFixed(1)} м${skipped}`;
+    const skipped = info.skipped ? ` · ${L('пропущено занятых')}: ${info.skipped}` : '';
+    el.textContent = `${L('Готово')}: ${info.placed} ${L('плит')} · ${info.w.toFixed(1)}×${info.d.toFixed(1)} ${L('м')}${skipped}`;
     rectTextTimer = setTimeout(updateTraySelected, 2500);
   } else {
-    el.textContent = `${partById(info.partId).label}: ${info.nx * info.nz} плит · ${info.w.toFixed(1)}×${info.d.toFixed(1)} м`;
+    el.textContent = `${L(partById(info.partId).label)}: ${info.nx * info.nz} ${L('плит')} · ${info.w.toFixed(1)}×${info.d.toFixed(1)} ${L('м')}`;
   }
 }
 
@@ -1252,16 +1253,29 @@ function onPolyPreviewInfo(info) {
   clearTimeout(rectTextTimer);
   if (!info) { updateTraySelected(); return; }
   if (info.done) {
-    const skipped = info.skipped ? ` · пропущено занятых: ${info.skipped}` : '';
+    const skipped = info.skipped ? ` · ${L('пропущено занятых')}: ${info.skipped}` : '';
     el.textContent = info.placed
-      ? `Готово: ${info.placed} плит · ${info.w.toFixed(1)}×${info.d.toFixed(1)} м${skipped}`
-      : 'В контуре нет места для плит';
+      ? `${L('Готово')}: ${info.placed} ${L('плит')} · ${info.w.toFixed(1)}×${info.d.toFixed(1)} ${L('м')}${skipped}`
+      : L('В контуре нет места для плит');
     rectTextTimer = setTimeout(updateTraySelected, 2500);
   } else {
     el.textContent = info.closing
-      ? 'Замыкаем контур — клик зафиксирует пол'
-      : `Пол по точкам: ${info.count} — кликайте углы комнаты`;
+      ? L('Замыкаем контур — клик зафиксирует пол')
+      : `${L('Пол по точкам')}: ${info.count} — ${L('кликайте углы комнаты')}`;
   }
+}
+
+/** Перерисовать весь интерфейс на текущем языке (статика + динамика + селекты + подсказка). */
+function refreshLanguage() {
+  applyI18n();
+  $('lang-toggle').textContent = getLang().toUpperCase();
+  renderCatalog();
+  buildControls();
+  renderTray();
+  updateBuildHud();
+  fillTextureSelects();
+  $('hint').innerHTML = state.mode === 'build' ? buildHint() : viewHint();
+  rebuild();
 }
 
 function updateTraySelected() {
@@ -1270,19 +1284,20 @@ function updateTraySelected() {
   const part = partById(state.part);
   el.textContent = '';
   const name = document.createElement('span');
-  name.textContent = part.label;
+  name.textContent = L(part.label);
   const dim = document.createElement('span');
   dim.className = 'dim';
-  const variant = trayPresetOpts && trayPresetOpts.variant
-    ? { solid: ' · глухая', window: ' · под окно', door: ' · с дверью' }[trayPresetOpts.variant] || ''
+  const variantKey = trayPresetOpts && trayPresetOpts.variant
+    ? { solid: 'глухая', window: 'под окно', door: 'с дверью' }[trayPresetOpts.variant] || ''
     : '';
+  const variant = variantKey ? ` · ${L(variantKey)}` : '';
   dim.textContent = ` · ${part.id}${variant} — ` + ((part.id === 'fence' || part.id === 'bld-wall')
-    ? 'линией: клик-клик по углам или зажал и потянул'
+    ? L('линией: клик-клик по углам или зажал и потянул')
     : part.id === 'bld-floor'
-      ? 'полигон: кликайте углы комнаты, замкнуть — клик по первой точке или Enter'
+      ? L('полигон: кликайте углы комнаты, замкнуть — клик по первой точке или Enter')
       : part.id === 'bld-roof'
-        ? 'прямоугольник: зажал и потянул или клик-клик по углам'
-        : 'клик, тяните или ведите цепочку');
+        ? L('прямоугольник: зажал и потянул или клик-клик по углам')
+        : L('клик, тяните или ведите цепочку'));
   el.append(name, dim);
 }
 
@@ -1297,10 +1312,10 @@ function renderTrayItems() {
   if (!parts.length) {
     const empty = document.createElement('div');
     empty.className = 'tray-empty';
-    empty.textContent = q ? 'ничего не найдено'
-      : trayCat === 'fav' ? 'пусто — нажмите ★ на любой плитке'
-        : trayCat === 'recent' ? 'пусто — выберите модуль в каталоге'
-          : 'в категории пока пусто';
+    empty.textContent = q ? L('ничего не найдено')
+      : trayCat === 'fav' ? L('пусто — нажмите ★ на любой плитке')
+        : trayCat === 'recent' ? L('пусто — выберите модуль в каталоге')
+          : L('в категории пока пусто');
     box.appendChild(empty);
     updateTraySelected();
     return;
@@ -1314,7 +1329,7 @@ function renderTrayItems() {
     tile.setAttribute('role', 'option');
     tile.setAttribute('aria-selected', isOn ? 'true' : 'false');
     tile.tabIndex = 0;
-    tile.title = `${it.label} (${it.partId}) — клик: взять, перетащить на поле: поставить`;
+    tile.title = `${L(it.label)} (${it.partId}) — ${L('клик: взять, перетащить на поле: поставить')}`;
 
     const wrap = document.createElement('div');
     wrap.className = 'tray-thumb-wrap';
@@ -1331,7 +1346,7 @@ function renderTrayItems() {
 
     const name = document.createElement('span');
     name.className = 'tray-name';
-    name.textContent = it.label;
+    name.textContent = L(it.label);
 
     const fav = catalogPrefs.favorites.includes(it.partId);
     const star = document.createElement('button');
@@ -1339,8 +1354,8 @@ function renderTrayItems() {
     star.className = 'tray-star' + (fav ? ' fav' : '');
     star.dataset.star = it.partId;
     star.textContent = fav ? '★' : '☆';
-    star.title = fav ? 'Убрать из избранного' : 'В избранное';
-    star.setAttribute('aria-label', `${star.title}: ${it.label}`);
+    star.title = fav ? L('Убрать из избранного') : L('В избранное');
+    star.setAttribute('aria-label', `${star.title}: ${L(it.label)}`);
     star.addEventListener('pointerdown', (e) => e.stopPropagation());
     star.addEventListener('click', (e) => { e.stopPropagation(); toggleFavorite(it.partId); });
 
@@ -1444,7 +1459,7 @@ function positionDragPreview(ev, item) {
   prev.hidden = false;
   prev.style.left = ev.clientX + 'px';
   prev.style.top = ev.clientY + 'px';
-  prev.querySelector('span').textContent = item.label;
+  prev.querySelector('span').textContent = L(item.label);
   const img = prev.querySelector('img');
   const url = partThumbCache.get(item.key);
   if (url && img.getAttribute('src') !== url) img.src = url;
@@ -1566,6 +1581,8 @@ function fillSelect(id, keys, labels) {
   el.innerHTML = keys.map((k, i) => `<option value="${k}">${labels[i]}</option>`).join('');
 }
 
+applyI18n();
+$('lang-toggle').textContent = getLang().toUpperCase();
 renderCatalog();
 
 // Селекты текстур заполняются после подхвата манифеста (новые паки
@@ -1573,24 +1590,22 @@ renderCatalog();
 const setsOfKind = (kind) => Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].kind === kind);
 const setsAlpha = () => Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].alpha);
 
-(async () => {
-  await loadDiscoveredSets();
-
-  fillSelect('grate-set', setsAlpha(), setsAlpha().map((k) => TEXTURE_SETS[k].label));
+function fillTextureSelects() {
+  fillSelect('grate-set', setsAlpha(), setsAlpha().map((k) => L(TEXTURE_SETS[k].label)));
   for (const [id, kind] of [
     ['frame-set', 'frame'], ['surface-set', 'surface'], ['metal-set', 'metal'],
     ['poly-set', 'poly'], ['plastic-set', 'plastic'], ['asphalt-set', 'asphalt'],
     ['wall-set', 'wall'], ['floor-set', 'floor'],
   ]) {
     const keys = setsOfKind(kind);
-    fillSelect(id, keys, keys.map((k) => TEXTURE_SETS[k].label));
+    fillSelect(id, keys, keys.map((k) => L(TEXTURE_SETS[k].label)));
   }
   fillSelect('neon-color',
     Object.keys(NEON_COLORS),
-    Object.keys(NEON_COLORS).map((k) => ({
+    Object.keys(NEON_COLORS).map((k) => L({
       cyan: 'Циан', magenta: 'Маджента', lime: 'Лайм',
       amber: 'Янтарь', red: 'Красный', white: 'Белый',
-    })[k]));
+    }[k])));
 
   $('grate-set').value = state.common.grateSet;
   $('frame-set').value = state.common.frameSet;
@@ -1602,6 +1617,11 @@ const setsAlpha = () => Object.keys(TEXTURE_SETS).filter((k) => TEXTURE_SETS[k].
   $('wall-set').value = state.common.wallSet;
   $('floor-set').value = state.common.floorSet;
   $('neon-color').value = state.common.neonColor;
+}
+
+(async () => {
+  await loadDiscoveredSets();
+  fillTextureSelects();
   buildMaterialsSection();   // списки наборов могли дополниться дискавери
 })();
 
@@ -1675,10 +1695,10 @@ for (const [id, key] of [['grate-tile', 'grateTile'], ['frame-tile', 'frameTile'
   el.value = state.common[key];
   el.addEventListener('input', () => {
     state.common[key] = parseFloat(el.value);
-    $(id + '-val').textContent = state.common[key].toFixed(2) + ' м';
+    $(id + '-val').textContent = state.common[key].toFixed(2) + ' ' + L('м');
     scheduleRebuild();
   });
-  $(id + '-val').textContent = state.common[key].toFixed(2) + ' м';
+  $(id + '-val').textContent = state.common[key].toFixed(2) + ' ' + L('м');
 }
 
 buildControls();
@@ -1687,13 +1707,13 @@ buildControls();
 
 /** Взять модуль из каталога в «кисть» (с индикатором загрузки текстур). */
 async function pickBrush(partId, optsOverride = null) {
-  $('busy').textContent = 'Готовим модуль...';
+  $('busy').textContent = L('Готовим модуль...');
   $('busy').style.display = 'block';
   try {
     await constructor.setBrush(partId, optsOverride);
   } catch (e) {
     console.error(e);
-    $('busy').textContent = 'Ошибка модуля: ' + e.message;
+    $('busy').textContent = L('Ошибка модуля: ') + e.message;
     return;
   }
   $('busy').style.display = 'none';
@@ -1712,7 +1732,7 @@ $('build-undo').addEventListener('click', () => constructor.undo());
 $('build-redo').addEventListener('click', () => constructor.redo());
 $('build-del').addEventListener('click', () => constructor.deleteSelected());
 $('build-clear').addEventListener('click', () => {
-  if (constructor.count && !confirm(`Удалить все модули со сцены (${constructor.count})?`)) return;
+  if (constructor.count && !confirm(`${L('Удалить все модули со сцены')} (${constructor.count})?`)) return;
   constructor.clear();
 });
 $('build-fit').addEventListener('click', () => constructor.fit());
@@ -1726,7 +1746,7 @@ $('build-load').addEventListener('click', () => $('build-file').click());
 $('build-file').addEventListener('change', async () => {
   const file = $('build-file').files && $('build-file').files[0];
   if (!file) return;
-  $('busy').textContent = 'Загружаем сцену...';
+  $('busy').textContent = L('Загружаем сцену...');
   $('busy').style.display = 'block';
   try {
     const data = JSON.parse(await file.text());
@@ -1734,7 +1754,7 @@ $('build-file').addEventListener('change', async () => {
     $('busy').style.display = 'none';
   } catch (e) {
     console.error(e);
-    $('busy').textContent = 'Ошибка сцены: ' + e.message;
+    $('busy').textContent = L('Ошибка сцены: ') + e.message;
   }
   $('build-file').value = '';
 });
@@ -1833,6 +1853,11 @@ $('catalog-clear').addEventListener('click', () => {
   $('catalog-filter').focus();
 });
 
+$('lang-toggle').addEventListener('click', () => {
+  setLang(getLang() === 'ru' ? 'en' : 'ru');
+  refreshLanguage();
+});
+
 $('tray-filter').addEventListener('input', (e) => {
   trayFilterText = e.target.value;
   renderTrayItems();
@@ -1871,7 +1896,7 @@ pokeHint();
 setupComposer();
 
 $('boot').style.display = 'none';
-$('busy').textContent = 'Загружаем PBR-текстуры...';
+$('busy').textContent = L('Загружаем PBR-текстуры...');
 $('busy').style.display = 'block';
 (async () => {
   // восстановление прошлого визита: сцена конструктора, затем режим и партия
@@ -1886,7 +1911,7 @@ $('busy').style.display = 'block';
   $('busy').style.display = 'none';
 }).catch((e) => {
   console.error(e);
-  $('busy').textContent = 'Ошибка загрузки текстур: ' + e.message;
+  $('busy').textContent = L('Ошибка загрузки текстур: ') + e.message;
   $('busy').style.display = 'block';
 });
 
