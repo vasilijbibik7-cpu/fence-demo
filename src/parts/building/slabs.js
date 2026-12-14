@@ -8,7 +8,7 @@ import { slab, pipe, floorSlab, slabHoleRects, extrudedSlabGeometry } from './co
 export const FLOOR_MODULE_DEFAULTS = {
   width: 3.0,        // ширина плиты, м
   depth: 3.0,        // глубина, м
-  thickness: 0.25,   // толщина плиты, м
+  thickness: 0.12,   // толщина плиты, м — плоский пол, боковая грань не читается бортом
   edge: 'none',      // none (плоский пол) | parapet | grate
   parapet: 0.9,      // высота парапета, м
   beams: 0,          // число балок снизу (0 — совсем плоский пол)

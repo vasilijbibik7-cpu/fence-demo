@@ -91,16 +91,24 @@ function restorePersistedState() {
           if (c.key in s) state.parts[p.id][c.key] = s[c.key];
         }
       }
-      // миграция v1 → v2: плиты перекрытия стали плоскими по умолчанию (beams 3 → 0)
+      // миграция старых дефолтов плиты: плоский пол (кромка-парапет → нет, балки 3 → 0, толще → тоньше)
       const fs = state.parts['bld-floor'];
-      if (fs && (saved.v ?? 1) < 2 && fs.beams === 3) fs.beams = 0;
+      if (fs && (saved.v ?? 1) < 3) {
+        if (fs.edge === 'parapet' && fs.beams === 3) { fs.edge = 'none'; fs.beams = 0; }
+        if (fs.thickness === 0.25) fs.thickness = 0.12;
+      }
     }
     if (saved.overrides && typeof saved.overrides === 'object') state.overrides = saved.overrides;
     if (saved.part && PARTS.some((p) => p.id === saved.part)) state.part = saved.part;
     if (saved.mode === 'build' || saved.mode === 'view') restoredMode = saved.mode;
     if (Number.isFinite(saved.storeyHeight)) restoredStoreyHeight = saved.storeyHeight;
     if (Number.isFinite(saved.levelIndex)) restoredLevelIndex = Math.max(0, Math.round(saved.levelIndex));
-    if (saved.scene && Array.isArray(saved.scene.modules)) restoredScene = saved.scene;
+    if (saved.scene && Array.isArray(saved.scene.modules)) {
+      restoredScene = saved.scene;
+      // старые сцены несли «плиту с бортами» (кромка-парапет + балки) в собственных opts
+      // модулей: при первом же сохранении нового формата делаем такие плиты плоскими
+      if ((saved.v ?? 1) < 3) flattenLegacyFloorModules(restoredScene.modules);
+    }
   }
   try {
     const params = new URLSearchParams(location.search);
@@ -110,6 +118,21 @@ function restorePersistedState() {
     if (urlMode === 'build' || urlMode === 'view') restoredMode = urlMode;
   } catch { /* URL недоступен (не http) — остаёмся с localStorage */ }
 }
+/**
+ * Миграция старых сцен: плиты перекрытия, у которых параметры совпадают со старым
+ * дефолтом (кромка «Парапет» + 3 балки), становятся плоскими. Явно настроенные
+ * пользователем плиты (другие значения) не трогаем.
+ * @param {Array} modules
+ */
+function flattenLegacyFloorModules(modules) {
+  for (const m of modules) {
+    if (!m || m.part !== 'bld-floor' || !m.opts) continue;
+    if (m.opts.edge === 'parapet' && m.opts.beams === 3) {
+      m.opts = { ...m.opts, edge: 'none', beams: 0 };
+    }
+  }
+}
+
 restorePersistedState();
 
 let persistTimer = 0;
@@ -130,7 +153,7 @@ function savePersistNow() {
   } catch { /* конструктор ещё не создан */ }
   try {
     localStorage.setItem(PERSIST_KEY, JSON.stringify({
-      v: 2,
+      v: 3,
       version: 1,
       part: state.part,
       mode: state.mode,
@@ -503,6 +526,7 @@ const constructor = new Constructor({
   onPolyPreview: (info) => onPolyPreviewInfo(info),
 });
 constructor.setEnabled(false);
+constructor.group.visible = false;   // стартовый режим — Библиотека: сцена конструктора скрыта (setMode('build') покажет)
 // высота этажа / текущий этаж из прошлого визита (иначе новые лестницы после перезагрузки
 // получают этаж 3 м и не стыкуются с проёмами плит сохранённой сцены)
 if (restoredStoreyHeight !== null) {

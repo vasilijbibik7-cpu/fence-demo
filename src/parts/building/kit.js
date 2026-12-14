@@ -18,7 +18,9 @@ export const CEILING_DEFAULTS = {
   depth: 4.0,          // глубина комнаты, м
   height: 2.8,         // высота подвеса потолка от пола, м
   cell: 1.2,           // шаг ячейки сетки, м
-  lightEvery: 2,       // световая панель каждые N ячеек (0 — без света)
+  lightStyle: 'row',   // раскладка света: row (ряд по центру) | lines (линии) | scatter (вразброс)
+  lightSpacing: 2,     // шаг линий света в ячейках (для lightStyle=lines)
+  lightEvery: 0,       // легаси: световая панель каждые N ячеек вразброс (0 — выкл → lightStyle)
   vents: 1,            // вентрешёток
   hangers: true,       // подвесы к перекрытию
   seed: 4,
@@ -59,16 +61,30 @@ export function createCeilingModule(options = {}, materials) {
   }
 
   // ---- ячейки: панель / свет / вентрешётка ----
+  // Раскладка света без «шахматки»: по умолчанию свет — один непрерывный ряд по
+  // центру (светит линией, стыки прячет Т-сетка). lines — линии каждые N ячеек,
+  // scatter — прежний разброс по диагонали (для тех, кому нужен именно он).
   let ventLeft = Math.max(0, Math.round(o.vents));
   const lightEvery = Math.max(0, Math.round(o.lightEvery));
+  const lightStyle = lightEvery > 0 ? 'scatter' : (o.lightStyle || 'row');
+  const lightSpacing = Math.max(1, Math.round(o.lightSpacing || 2));
+  const rowJ = Math.floor(nz / 2);                 // центральный ряд для lightStyle=row
   for (let i = 0; i < nx; i++) {
     for (let j = 0; j < nz; j++) {
       const cx = (i + 0.5) * cw;
       const cz = (j + 0.5) * cd;
       const tag = `${i}_${j}`;
-      const isLight = lightEvery > 0 && (i + j) % lightEvery === 0;
+      const isLight = !!neon && (
+        lightStyle === 'row' ? j === rowJ
+          : lightStyle === 'lines' ? j % lightSpacing === 0
+            : (lightEvery > 0 && (i + j) % lightEvery === 0));
 
-      if (isLight && neon) {
+      if (isLight && lightStyle === 'row') {
+        // непрерывная световая линия вдоль ряда: узкий зазор между панелями, не «шахматка»
+        const pane = slab(cw * 0.98, 0.02, cd * 0.82, neon, 1);
+        pane.castShadow = false;
+        add(group, pane, `LightPane_${tag}`, cx, panelY, cz);
+      } else if (isLight) {
         // световая панель в ячейке: неон светит в обе стороны, рамку даёт Т-сетка
         const pane = slab(cw * 0.9, 0.02, cd * 0.9, neon, 1);
         pane.castShadow = false;
