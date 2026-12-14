@@ -9,27 +9,39 @@
 import * as THREE from 'three';
 
 import { partStats, add, chamferGeometry } from '../shared.js';
-import { slab, pipe } from './common.js';
+import { slab, pipe, slabHoleRects, buildFlatSlabBody } from './common.js';
 
 /* ------------------------------------------------------------ потолок -- */
 
 export const CEILING_DEFAULTS = {
   width: 4.0,          // ширина комнаты, м
   depth: 4.0,          // глубина комнаты, м
-  height: 2.8,         // высота подвеса потолка от пола, м
+  height: 3.0,         // высота потолка от пола, м (вровень с этажом)
+  thickness: 0.08,     // толщина плоской плиты потолка, м
+  style: 'flat',       // flat (плоский гладкий потолок) | grid (подвесной с Т-сеткой)
+  clip: null,          // контур обрезки [[x,z],...] в локальных осях (заливка комнаты)
+  clipHoles: null,     // полигональные отверстия [[[x,z],...], ...] (авто-проёмы)
+  holesAuto: null,     // авто-проёмы [{x,z,w,d,kind,poly?}]
+  hole: 'none',        // none | stair | elevator — ручной проём
+  holeW: 1.2,
+  holeD: 1.2,
+  holeX: 0.3,
+  holeZ: 0.3,
+  // параметры подвесного режима (style === 'grid')
   cell: 1.2,           // шаг ячейки сетки, м
   lightStyle: 'row',   // раскладка света: row (ряд по центру) | lines (линии) | scatter (вразброс)
   lightSpacing: 2,     // шаг линий света в ячейках (для lightStyle=lines)
   lightEvery: 0,       // легаси: световая панель каждые N ячеек вразброс (0 — выкл → lightStyle)
-  vents: 1,            // вентрешёток
-  hangers: true,       // подвесы к перекрытию
+  vents: 0,            // вентрешёток
+  hangers: false,      // подвесы к перекрытию
   seed: 4,
 };
 
 /**
- * Подвесной потолок: Т-сетка, кассетные панели, световые панели в контроле,
- * вентрешётка и подвесы вверх. Origin — левый передний угол комнаты на
- * уровне пола; потолок висит на высоте height, подвесы вверх.
+ * Потолок помещения: по умолчанию плоская гладкая плита без сетки и «шахматки»,
+ * с поддержкой произвольного контура (clip) и проёмов под лестницы/лифты.
+ * При style='grid' — подвесной кассетный потолок с Т-сеткой.
+ * Origin — левый передний угол комнаты на уровне пола; верх потолка на высоте height.
  * @param {{surface?, metal?, neon?}} materials
  */
 export function createCeilingModule(options = {}, materials) {
@@ -43,36 +55,67 @@ export function createCeilingModule(options = {}, materials) {
   const W = Math.max(0.6, o.width);
   const D = Math.max(0.6, o.depth);
   const H = o.height;
-  const cell = Math.min(W, Math.max(0.4, o.cell));
+  const th = Math.max(0.03, o.thickness ?? 0.08);
+  const holeRects = slabHoleRects(o);
+  const clipped = Array.isArray(o.clip) && o.clip.length >= 3;
 
+  // Плоский потолок (по умолчанию, а также всегда для полигональной заливки clip):
+  // один чистый гладкий лист без Т-сетки, ячеек и «шахматки».
+  if (o.style !== 'grid' || clipped) {
+    buildFlatSlabBody(group, {
+      width: W, depth: D, thickness: th, clip: o.clip, liftY: H, name: 'CeilingSlab',
+    }, holeRects, surf, 2);
+    group.userData = { part: 'bld-ceiling', options: o, stats: partStats(group) };
+    return group;
+  }
+
+  // ---- подвесной режим (style === 'grid') ----
+  const cell = Math.min(W, Math.max(0.4, o.cell));
   const nx = Math.max(1, Math.round(W / cell));
   const nz = Math.max(1, Math.round(D / cell));
   const cw = W / nx;
   const cd = D / nz;
   const gridY = H - 0.05;          // уровень направляющих
   const panelY = H - 0.09;         // уровень панелей (ниже сетки)
+  const overHole = (cx, cz) => holeRects.some((r) => cx > r.x - 0.05 && cx < r.x + r.w + 0.05 && cz > r.z - 0.05 && cz < r.z + r.d + 0.05);
 
   // ---- Т-сетка: линии по X и по Z ----
   for (let i = 0; i <= nx; i++) {
-    add(group, slab(0.032, 0.045, D, metal, 1), `GridX_${i}`, i * cw - (i === nx ? 0.016 : 0), gridY, D / 2);
+    const x = i * cw - (i === nx ? 0.016 : 0);
+    if (!holeRects.length) {
+      add(group, slab(0.032, 0.045, D, metal, 1), `GridX_${i}`, x, gridY, D / 2);
+    } else {
+      for (let j = 0; j < nz; j++) {
+        const cz = (j + 0.5) * cd;
+        if (overHole(x, cz)) continue;
+        add(group, slab(0.032, 0.045, cd, metal, 1), `GridX_${i}_${j}`, x, gridY, cz);
+      }
+    }
   }
   for (let j = 0; j <= nz; j++) {
-    add(group, slab(W, 0.032, 0.045, metal, 1), `GridZ_${j}`, W / 2, gridY, j * cd - (j === nz ? 0.016 : 0));
+    const z = j * cd - (j === nz ? 0.016 : 0);
+    if (!holeRects.length) {
+      add(group, slab(W, 0.032, 0.045, metal, 1), `GridZ_${j}`, W / 2, gridY, z);
+    } else {
+      for (let i = 0; i < nx; i++) {
+        const cx = (i + 0.5) * cw;
+        if (overHole(cx, z)) continue;
+        add(group, slab(cw, 0.032, 0.045, metal, 1), `GridZ_${j}_${i}`, cx, gridY, z);
+      }
+    }
   }
 
   // ---- ячейки: панель / свет / вентрешётка ----
-  // Раскладка света без «шахматки»: по умолчанию свет — один непрерывный ряд по
-  // центру (светит линией, стыки прячет Т-сетка). lines — линии каждые N ячеек,
-  // scatter — прежний разброс по диагонали (для тех, кому нужен именно он).
   let ventLeft = Math.max(0, Math.round(o.vents));
   const lightEvery = Math.max(0, Math.round(o.lightEvery));
   const lightStyle = lightEvery > 0 ? 'scatter' : (o.lightStyle || 'row');
   const lightSpacing = Math.max(1, Math.round(o.lightSpacing || 2));
-  const rowJ = Math.floor(nz / 2);                 // центральный ряд для lightStyle=row
+  const rowJ = Math.floor(nz / 2);
   for (let i = 0; i < nx; i++) {
     for (let j = 0; j < nz; j++) {
       const cx = (i + 0.5) * cw;
       const cz = (j + 0.5) * cd;
+      if (overHole(cx, cz)) continue;
       const tag = `${i}_${j}`;
       const isLight = !!neon && (
         lightStyle === 'row' ? j === rowJ
@@ -80,17 +123,14 @@ export function createCeilingModule(options = {}, materials) {
             : (lightEvery > 0 && (i + j) % lightEvery === 0));
 
       if (isLight && lightStyle === 'row') {
-        // непрерывная световая линия вдоль ряда: узкий зазор между панелями, не «шахматка»
         const pane = slab(cw * 0.98, 0.02, cd * 0.82, neon, 1);
         pane.castShadow = false;
         add(group, pane, `LightPane_${tag}`, cx, panelY, cz);
       } else if (isLight) {
-        // световая панель в ячейке: неон светит в обе стороны, рамку даёт Т-сетка
         const pane = slab(cw * 0.9, 0.02, cd * 0.9, neon, 1);
         pane.castShadow = false;
         add(group, pane, `LightPane_${tag}`, cx, panelY, cz);
       } else if (ventLeft > 0 && j === nz - 1 && i >= nx - ventLeft) {
-        // вентрешётка: тёмная пластина + жалюзи сверху
         ventLeft--;
         add(group, slab(cw * 0.86, 0.03, cd * 0.8, metal, 1), `VentFrame_${tag}`, cx, panelY + 0.01, cz);
         const slats = 4;
@@ -110,8 +150,10 @@ export function createCeilingModule(options = {}, materials) {
   if (o.hangers) {
     for (let i = 1; i < nx; i++) {
       for (let j = 1; j < nz; j++) {
+        const x = i * cw, z = j * cd;
+        if (overHole(x, z)) continue;
         add(group, pipe(0.3, 0.014, 'y', metal, 1.5), `Hanger_${i}_${j}`,
-          i * cw, gridY + 0.12, j * cd);
+          x, gridY + 0.12, z);
       }
     }
   }

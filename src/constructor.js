@@ -29,38 +29,6 @@ function polygonArea(poly) {
   return Math.abs(a / 2);
 }
 
-/** Клиппинг полигона прямоугольником [u0,u1]×[v0,v1] (Sutherland–Hodgman, клиппер выпуклый). */
-function clipPolygonByRect(poly, u0, u1, v0, v1) {
-  const clipHalf = (pts, inside, intersect) => {
-    if (!pts.length) return pts;
-    const out = [];
-    let prev = pts[pts.length - 1];
-    let prevIn = inside(prev);
-    for (const cur of pts) {
-      const curIn = inside(cur);
-      if (curIn) {
-        if (!prevIn) out.push(intersect(prev, cur));
-        out.push(cur);
-      } else if (prevIn) {
-        out.push(intersect(prev, cur));
-      }
-      prev = cur;
-      prevIn = curIn;
-    }
-    return out;
-  };
-  const at = (axis, val) => (a, b) => {
-    const t = (val - a[axis]) / (b[axis] - a[axis]);
-    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-  };
-  let out = poly.map((p) => [p[0], p[1]]);
-  out = clipHalf(out, (p) => p[0] >= u0, at(0, u0));
-  out = clipHalf(out, (p) => p[0] <= u1, at(0, u1));
-  out = clipHalf(out, (p) => p[1] >= v0, at(1, v0));
-  out = clipHalf(out, (p) => p[1] <= v1, at(1, v1));
-  return out;
-}
-
 /** Точка внутри полигона (even-odd луч), pts: [{x,z}]. */
 function pointInPolygon(pts, x, z) {
   let inside = false;
@@ -780,15 +748,17 @@ export class Constructor {
       const variant = entry.opts && entry.opts.variant;
       if (variant === 'window' || variant === 'door') return null;   // там уже проём — работает обычный снап
       const size = entry.localBox.getSize(new THREE.Vector3());
-      const W = size.x;
-      if (insW > W - 0.5) return null;
-      const ow = Math.min(insW, W - 0.8);
+      const W = (entry.opts && entry.opts.width) || size.x;
+      if (insW > W - 0.24) return null;
+      const ow = Math.min(insW, W - 0.24);
       const dirv = new THREE.Vector3(Math.cos(entry.ry), 0, -Math.sin(entry.ry));
       const norm = new THREE.Vector3(Math.sin(entry.ry), 0, Math.cos(entry.ry));
       const rel = h.point.clone().sub(new THREE.Vector3(entry.x, entry.y, entry.z));
       const along = rel.dot(dirv);
       const center = Math.max(ow / 2 + 0.12, Math.min(W - ow / 2 - 0.12, along));
-      const front = rel.dot(norm) >= 0;
+      // сторону определяем по положению камеры относительно плоскости стены (не переворачивается при попадании в торец/цоколь)
+      const camRel = this.camera.position.clone().sub(new THREE.Vector3(entry.x, entry.y, entry.z));
+      const front = camRel.dot(norm) >= 0;
       const sill = this.brushId === 'bld-window' ? ((entry.opts && entry.opts.openSill) ?? 0.9) : 0;
       const socket = new THREE.Vector3(entry.x, entry.y, entry.z)
         .addScaledVector(dirv, center).add(new THREE.Vector3(0, sill + insH / 2, 0));
@@ -818,7 +788,7 @@ export class Constructor {
   /** Перестроить глухую стену с проёмом под вставку точно в точке offsetX (от левого торца). */
   async rebuildWallWithOpening(entry, offsetX) {
     const io = this.brushOpts || {};
-    const W = entry.localBox.getSize(new THREE.Vector3()).x;
+    const W = (entry.opts && entry.opts.width) || entry.localBox.getSize(new THREE.Vector3()).x;
     entry.opts = { ...(entry.opts || {}) };
     if (this.brushId === 'bld-window') {
       entry.opts.variant = 'window';
@@ -826,11 +796,11 @@ export class Constructor {
       entry.opts.openH = io.height || 1.5;
     } else {
       entry.opts.variant = 'door';
-      entry.opts.doorW = io.width || 1;
-      entry.opts.doorH = io.height || 2.2;
+      entry.opts.doorW = io.width || (this.brushId === 'bld-shutter' ? 2.4 : 1);
+      entry.opts.doorH = io.height || (this.brushId === 'bld-shutter' ? 2.4 : 2.2);
     }
     entry.opts.openX = offsetX - W / 2;
-    await this.rebuildEntry(entry);
+    await this.rebuildEntry(entry, { force: true });
   }
 
   /**
@@ -851,9 +821,19 @@ export class Constructor {
     return false;
   }
 
-  /** Записи, которые блокируют заливку пола/кровли: такие же горизонтальные плиты. */
+  /** Записи, которые блокируют заливку пола/потолка/кровли: такие же горизонтальные плиты. */
   isSlabEntry(e) {
     return e.part === 'bld-floor' || e.part === 'bld-roof' || e.part === 'bld-gable-roof' || e.part === 'bld-ceiling';
+  }
+
+  /** Горизонтальные плиты с поддержкой авто-проёмов под лестницу/лифт и полигональной заливки. */
+  isHorizontalSlabPart(id) {
+    return id === 'bld-floor' || id === 'bld-roof' || id === 'bld-ceiling';
+  }
+
+  /** Мировая высота плоскости плиты: у bld-ceiling origin на полу, а сама плита на высоте height. */
+  slabLevelY(e) {
+    return e.part === 'bld-ceiling' ? e.y + ((e.opts && e.opts.height) ?? 3.0) : e.y;
   }
 
   /**
@@ -891,8 +871,8 @@ export class Constructor {
   slabFootprintOverlaps(cx, cz, w, d, ry, levelY = null) {
     for (const e of this.entries) {
       if (!this.isSlabEntry(e)) continue;
-      // блокируют только плиты того же уровня (иначе кровля на верху стен «упиралась» бы в пол)
-      if (levelY !== null && Math.abs(e.y - levelY) > 0.3) continue;
+      // блокируют только плиты того же уровня (пол на 0 и потолок на 3м друг другу не мешают)
+      if (levelY !== null && Math.abs(this.slabLevelY(e) - levelY) > 0.3) continue;
       const ew = (e.opts && e.opts.width) || 3;
       const ed = (e.opts && e.opts.depth) || 3;
       const c = Math.cos(e.ry);
@@ -933,25 +913,38 @@ export class Constructor {
     return { x: entry.x + lx * c + lz * s, z: entry.z - lx * s + lz * c };
   }
 
-  /** Мировой прямоугольник «прохода» лестницы/шахты (куда должен выйти проём в плите над ней). */
-  passRectForVertical(entry) {
+  /** Точные 4 мировых угла «прохода» лестницы/шахты (с учётом её поворота и габарита по голове). */
+  passCornersForVertical(entry) {
     const o = entry.opts || {};
     let pass;
     if (entry.part === 'bld-elevator') {
-      pass = { x0: 0, z0: 0, x1: o.width || 1.6, z1: o.depth || 1.6 };
+      // небольшой зазор 0.02м вокруг шахты, чтобы плита не дралась со стенками (без z-fighting)
+      const pad = 0.02;
+      pass = { x0: -pad, z0: -pad, x1: (o.width || 1.6) + pad, z1: (o.depth || 1.6) + pad };
     } else {
-      const run = Math.max(2, Math.round(o.steps || 16)) * (o.treadDepth || 0.27);
+      const H = o.storey || 3;
+      const steps = Math.max(2, Math.round(o.steps || 16));
+      const run = steps * (o.treadDepth || 0.27);
       const ld = o.landing ? Math.max(0.6, o.landingDepth ?? 1.1) : 0;
       const len = Math.max(0.8, o.holeD || 2.4);
-      const wid = Math.max(0.6, o.holeW || o.width || 1.2);
-      pass = { x0: run + ld - len, x1: run + ld, z0: -wid / 2, z1: wid / 2 };
+      // гарантируем проход по высоте минимум ~2.15 м от ступени до низа плиты перекрытия
+      const headroomX = run * Math.max(0, 1 - 2.15 / Math.max(2.2, H));
+      const x1 = o.landing ? run + ld : run;
+      const x0 = Math.max(0, Math.min(run - len, headroomX));
+      const wid = Math.max((o.width || 1.0) + 0.08, o.holeW || 1.2);
+      pass = { x0, x1, z0: -wid / 2, z1: wid / 2 };
     }
-    const corners = [
+    return [
       this.localToWorld(entry, pass.x0, pass.z0),
       this.localToWorld(entry, pass.x1, pass.z0),
-      this.localToWorld(entry, pass.x0, pass.z1),
       this.localToWorld(entry, pass.x1, pass.z1),
+      this.localToWorld(entry, pass.x0, pass.z1),
     ];
+  }
+
+  /** Мировой AABB «прохода» лестницы/шахты (для быстрой отсечки по границам плиты). */
+  passRectForVertical(entry) {
+    const corners = this.passCornersForVertical(entry);
     return {
       minX: Math.min(...corners.map((c) => c.x)),
       maxX: Math.max(...corners.map((c) => c.x)),
@@ -961,14 +954,15 @@ export class Constructor {
   }
 
   /**
-   * Авто-проёмы одной плиты: ПРОХОДЫ всех лестниц/шахт, чей верх совпадает с уровнем
-   * плиты (entry.y ≈ верх вертикали) и пересекает её. Несколько вертикалей над одной
-   * плитой дают несколько проёмов — раньше вторая затирала первую.
+   * Авто-проёмы одной плиты (пол, потолок, кровля): ПРОХОДЫ всех лестниц/шахт, чей верх
+   * совпадает с плоскостью плиты (slabLevelY ≈ верх вертикали) и пересекает её.
+   * Поддерживает произвольный угол поворота лестницы/шахты (полигональные отверстия).
    */
   autoHolesForSlab(e) {
     const o = e.opts || {};
     const w = o.width || 3;
     const d = o.depth || 3;
+    const slabY = this.slabLevelY(e);
     const clipped = Array.isArray(o.clip) && o.clip.length >= 3
       ? o.clip.map(([x, z]) => ({ x, z })) : null;
     const rects = [];
@@ -976,12 +970,18 @@ export class Constructor {
     for (const v of this.entries) {
       if (!this.isVerticalPart(v.part)) continue;
       const topY = v.y + ((v.opts && v.opts.storey) || 3);
-      if (Math.abs(e.y - topY) > 0.45) continue;                    // только плита этого этажа
-      const pr = this.passRectForVertical(v);
+      if (Math.abs(slabY - topY) > 0.45) continue;                  // только плита этого уровня
+      const corners = this.passCornersForVertical(v);
+      const pr = {
+        minX: Math.min(...corners.map((c) => c.x)),
+        maxX: Math.max(...corners.map((c) => c.x)),
+        minZ: Math.min(...corners.map((c) => c.z)),
+        maxZ: Math.max(...corners.map((c) => c.z)),
+      };
       const b = e.box;
       const ox = Math.min(pr.maxX, b.max.x) - Math.max(pr.minX, b.min.x);
       const oz = Math.min(pr.maxZ, b.max.z) - Math.max(pr.minZ, b.min.z);
-      if (ox < 0.2 || oz < 0.2) continue;                           // вертикаль не под этой плитой
+      if (ox < 0.15 || oz < 0.15) continue;                         // вертикаль не под этой плитой
       // мир → локальные оси плиты
       const rc = Math.cos(e.ry);
       const rs = Math.sin(e.ry);
@@ -990,19 +990,49 @@ export class Constructor {
         const dz = wz - e.z;
         return { x: dx * rc - dz * rs, z: dx * rs + dz * rc };
       };
-      const lc = [toLocal(pr.minX, pr.minZ), toLocal(pr.maxX, pr.minZ), toLocal(pr.minX, pr.maxZ), toLocal(pr.maxX, pr.maxZ)];
-      const hx0 = Math.max(0.05, Math.min(...lc.map((c) => c.x)));
-      const hx1 = Math.min(w - 0.05, Math.max(...lc.map((c) => c.x)));
-      const hz0 = Math.max(0.05, Math.min(...lc.map((c) => c.z)));
-      const hz1 = Math.min(d - 0.05, Math.max(...lc.map((c) => c.z)));
-      if (hx1 - hx0 < 0.2 || hz1 - hz0 < 0.2) continue;             // касание краем — не проём
+      const lc = corners.map((c) => toLocal(c.x, c.z));
+      const hx0 = Math.max(0, Math.min(...lc.map((c) => c.x)));
+      const hx1 = Math.min(w, Math.max(...lc.map((c) => c.x)));
+      const hz0 = Math.max(0, Math.min(...lc.map((c) => c.z)));
+      const hz1 = Math.min(d, Math.max(...lc.map((c) => c.z)));
+      if (hx1 - hx0 < 0.15 || hz1 - hz0 < 0.15) continue;           // касание краем — не проём
+      // Если вертикаль повёрнута не кратно 90° относительно плиты — передаём точный полигон
+      const relAngle = Math.abs(Math.sin(2 * (v.ry - e.ry)));
+      const rotated = relAngle > 0.03;
+      const poly = rotated ? lc.map((c) => [+c.x.toFixed(3), +c.z.toFixed(3)]) : null;
       const rect = {
         x: +hx0.toFixed(3), z: +hz0.toFixed(3),
         w: +((hx1 - hx0)).toFixed(3), d: +((hz1 - hz0)).toFixed(3),
         kind: v.part === 'bld-elevator' ? 'elevator' : 'stair',
       };
-      // у клипованной плиты отверстие должно лежать внутри её контура (центр — внутрь)
-      if (clipped && !pointInPolygon(clipped, rect.x + rect.w / 2, rect.z + rect.d / 2)) continue;
+      if (poly) rect.poly = poly;
+      // у клипованной плиты отверстие должно лежать внутри её контура (проверяем углы и центр)
+      if (clipped) {
+        const checkPts = poly
+          ? poly.map(([px, pz]) => ({ x: px, z: pz }))
+          : [{ x: rect.x + rect.w / 2, z: rect.z + rect.d / 2 }];
+        const anyIn = checkPts.some((pt) => pointInPolygon(clipped, pt.x, pt.z));
+        if (!anyIn) continue;
+        // если углы проёма вышли за наклонную стену, слегка сдвигаем их внутрь контура к центру
+        if (!poly) {
+          const cx = rect.x + rect.w / 2;
+          const cz = rect.z + rect.d / 2;
+          const rPts = [
+            [rect.x, rect.z], [rect.x + rect.w, rect.z],
+            [rect.x + rect.w, rect.z + rect.d], [rect.x, rect.z + rect.d],
+          ];
+          if (!rPts.every(([px, pz]) => pointInPolygon(clipped, px, pz))) {
+            rect.poly = rPts.map(([px, pz]) => {
+              let ax = px, az = pz;
+              for (let s = 0; s < 6 && !pointInPolygon(clipped, ax, az); s++) {
+                ax = ax * 0.75 + cx * 0.25;
+                az = az * 0.75 + cz * 0.25;
+              }
+              return [+ax.toFixed(3), +az.toFixed(3)];
+            });
+          }
+        }
+      }
       const key = [rect.x, rect.z, rect.w, rect.d].map((n) => Math.round(n * 50)).join(',');
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1019,18 +1049,19 @@ export class Constructor {
    * @returns {Promise<boolean>} true — плита была перестроена
    */
   async syncSlabOpenings(e) {
-    if (e.part !== 'bld-floor' && e.part !== 'bld-roof') return false;
+    if (!this.isHorizontalSlabPart(e.part)) return false;
     const desired = this.autoHolesForSlab(e);
     const cur = (e.opts && Array.isArray(e.opts.holesAuto)) ? e.opts.holesAuto : [];
     const prevAuto = !!(e.opts && e.opts.holeAuto);
     const same = desired.length === cur.length && desired.every((r, i) => {
       const c = cur[i];
       return c && Math.abs(c.x - r.x) < 0.01 && Math.abs(c.z - r.z) < 0.01
-        && Math.abs(c.w - r.w) < 0.01 && Math.abs(c.d - r.d) < 0.01 && c.kind === r.kind;
+        && Math.abs(c.w - r.w) < 0.01 && Math.abs(c.d - r.d) < 0.01 && c.kind === r.kind
+        && Boolean(c.poly) === Boolean(r.poly);
     });
     if (same && prevAuto === !!desired.length) return false;
     const manual = !!(e.opts && e.opts.hole && e.opts.hole !== 'none' && !prevAuto);
-    const pathOf = (r) => [[r.x, r.z], [r.x + r.w, r.z], [r.x + r.w, r.z + r.d], [r.x, r.z + r.d]];
+    const pathOf = (r) => (r.poly || [[r.x, r.z], [r.x + r.w, r.z], [r.x + r.w, r.z + r.d], [r.x, r.z + r.d]]);
     const nextOpts = {
       ...e.opts,
       holesAuto: desired.length ? desired : null,
@@ -1052,10 +1083,10 @@ export class Constructor {
     return true;
   }
 
-  /** Пересчитать проёмы на всех плитах перекрытия/кровли. */
+  /** Пересчитать проёмы на всех плитах перекрытия/потолка/кровли. */
   async syncAllSlabOpenings() {
     for (const e of [...this.entries]) {
-      if (e.part === 'bld-floor' || e.part === 'bld-roof') await this.syncSlabOpenings(e);
+      if (this.isHorizontalSlabPart(e.part)) await this.syncSlabOpenings(e);
     }
   }
 
@@ -1066,7 +1097,7 @@ export class Constructor {
    */
   async refreshOpeningsFor(entry) {
     if (!entry) return;
-    if (this.isVerticalPart(entry.part) || entry.part === 'bld-floor' || entry.part === 'bld-roof') {
+    if (this.isVerticalPart(entry.part) || this.isHorizontalSlabPart(entry.part)) {
       await this.syncAllSlabOpenings();
     }
   }
@@ -1144,7 +1175,7 @@ export class Constructor {
     }
   }
 
-  /** Залить прямоугольник плитами: нарезка под длину кусками ~tileW×tileD, занятые пропускаются. */
+  /** Залить прямоугольник одной цельной плоской плитой (без нарезки в «шахматку» и швов). */
   async fillRect(run) {
     if (this.busy) { this.pendingRectFill = run; return; }
     this.busy = true;
@@ -1152,21 +1183,29 @@ export class Constructor {
     let placed = 0;
     let skipped = 0;
     try {
-      // крыша ставится одним модулем на весь план (конёк вдоль длинной стороны)
       const isGable = run.partId === 'bld-gable-roof';
-      const bw = isGable ? run.w : run.pieceW;
-      const bd = isGable ? run.d : run.pieceD;
-      for (let ix = 0; ix < run.nx; ix++) {
-        for (let iz = 0; iz < run.nz; iz++) {
+      const isSingle = isGable || this.isHorizontalSlabPart(run.partId);
+      const nx = isSingle ? 1 : run.nx;
+      const nz = isSingle ? 1 : run.nz;
+      const pieceW = isGable ? run.pieceW : (isSingle ? run.w : run.pieceW);
+      const pieceD = isGable ? run.pieceD : (isSingle ? run.d : run.pieceD);
+      const bw = isGable ? run.w : pieceW;
+      const bd = isGable ? run.d : pieceD;
+      const baseOpts = run.slabOpts || this.brushOpts || {};
+      const checkY = run.partId === 'bld-ceiling'
+        ? run.startY + (baseOpts.height ?? this.storeyHeight ?? 3.0)
+        : run.startY;
+      for (let ix = 0; ix < nx; ix++) {
+        for (let iz = 0; iz < nz; iz++) {
           if (token !== this.fillToken) break;   // сцену очистили/сменили кисть посреди заливки
-          const px = run.x0 + run.pieceW * ix;
-          const pz = run.z0 + run.pieceD * iz;
+          const px = run.x0 + pieceW * ix;
+          const pz = run.z0 + pieceD * iz;
           const cellRy = run.cellRy || 0;
           const ccx = px + (bw / 2) * Math.cos(cellRy) + (bd / 2) * Math.sin(cellRy);
           const ccz = pz - (bw / 2) * Math.sin(cellRy) + (bd / 2) * Math.cos(cellRy);
-          if (this.slabFootprintOverlaps(ccx, ccz, bw, bd, cellRy, run.startY)) { skipped++; continue; }
-          const opts = { ...(this.brushOpts || {}), width: run.pieceW, depth: run.pieceD };
-          const entry = await this.addModule(run.partId, px, run.startY, pz, run.cellRy || 0, opts);
+          if (this.slabFootprintOverlaps(ccx, ccz, bw, bd, cellRy, checkY)) { skipped++; continue; }
+          const opts = { ...baseOpts, width: pieceW, depth: pieceD };
+          const entry = await this.addModule(run.partId, px, run.startY, pz, cellRy, opts);
           if (entry) { placed++; this.chainPlaced = true; }
         }
       }
@@ -1175,15 +1214,15 @@ export class Constructor {
     } finally {
       this.busy = false;
       if (this.onRectPreview) {
-        this.onRectPreview({ partId: run.partId, w: run.w, d: run.d, nx: run.nx, nz: run.nz, placed, skipped, done: true });
+        this.onRectPreview({ partId: run.partId, w: run.w, d: run.d, nx: 1, nz: 1, placed, skipped, done: true });
       }
       const pf = this.pendingRectFill;
       this.pendingRectFill = null;
       if (pf) {
         this.fillRect(pf);
       } else {
-        // заливка перекрытия/кровли тоже режет проёмы под стоящими лестницами/шахтами
-        if (placed && (run.partId === 'bld-floor' || run.partId === 'bld-roof')) {
+        // заливка перекрытия/потолка/кровли тоже режет проёмы под стоящими лестницами/шахтами
+        if (placed && this.isHorizontalSlabPart(run.partId)) {
           await this.refreshOpeningsFor({ part: run.partId });
         }
         if (this.chainPre !== null) {
@@ -1268,9 +1307,12 @@ export class Constructor {
       this.ghost.position.set(sp.x, run.startY, sp.z);
       this.ghost.rotation.y = run.ry || 0;
     }
+    const previewY = run.partId === 'bld-ceiling'
+      ? run.startY + ((this.brushOpts && this.brushOpts.height) ?? this.storeyHeight)
+      : run.startY;
     const first = run.points[0];
     const closing = run.points.length >= 3 && Math.hypot(sp.x - first.x, sp.z - first.z) < 0.9;
-    this.marker.position.set(sp.x, run.startY + 0.012, sp.z);
+    this.marker.position.set(sp.x, previewY + 0.012, sp.z);
     this.marker.material.color.setHex(closing ? 0x7dff8a : 0x5ad2ff);
     this.marker.visible = true;
     if (previewPts.length >= 3) {
@@ -1279,7 +1321,7 @@ export class Constructor {
       geo.rotateX(Math.PI / 2);
       this.polyPreview.geometry.dispose();
       this.polyPreview.geometry = geo;
-      this.polyPreview.position.y = run.startY + 0.03;
+      this.polyPreview.position.y = previewY + 0.03;
       this.polyPreview.visible = true;
     } else {
       this.polyPreview.visible = false;
@@ -1287,7 +1329,7 @@ export class Constructor {
     if (this.onPolyPreview) this.onPolyPreview({ count: run.points.length, closing });
   }
 
-  /** Залить полигон плитами: сетка по первой стороне, краевые плиты обрезаны точно по контуру. */
+  /** Залить полигон одной цельной плоской плитой точно по контуру (без сетки швов и перемычек). */
   async fillPolygon(run) {
     if (this.busy) { this.pendingPolyFill = run; return; }
     this.busy = true;
@@ -1321,35 +1363,32 @@ export class Constructor {
       }
       fw = umax - umin;
       fd = vmax - vmin;
-      const tileW = run.tileW || 3;
-      const tileD = run.tileD || 3;
-      const nx = Math.max(1, Math.round(fw / tileW));
-      const nz = Math.max(1, Math.round(fd / tileD));
-      const pieceW = fw / nx;
-      const pieceD = fd / nz;
-      for (let ix = 0; ix < nx; ix++) {
-        for (let iz = 0; iz < nz; iz++) {
-          if (token !== this.fillToken) break;   // сцену очистили/сменили кисть посреди заливки
-          const u0 = umin + pieceW * ix;
-          const v0 = vmin + pieceD * iz;
-          const clipped = clipPolygonByRect(uv, u0, u0 + pieceW, v0, v0 + pieceD);
-          if (clipped.length < 3) continue;
-          const area = polygonArea(clipped);
-          if (area < 0.05) continue;
-          const wx0 = p0.x + ax * u0 + vx * v0;
-          const wz0 = p0.z + az * u0 + vz * v0;
-          // центр клетки по осям поворота: origin плиты в углу (wx0,wz0), размер pieceW×pieceD
-          const cc = Math.cos(ry);
-          const cs = Math.sin(ry);
-          const cxm = wx0 + (pieceW / 2) * cc + (pieceD / 2) * cs;
-          const czm = wz0 - (pieceW / 2) * cs + (pieceD / 2) * cc;
-          if (this.slabFootprintOverlaps(cxm, czm, pieceW, pieceD, ry, run.startY)) { skipped++; continue; }
-          const opts = { ...(run.slabOpts || this.brushOpts || {}), width: pieceW, depth: pieceD };
-          if (area < pieceW * pieceD * 0.98) {
-            opts.clip = clipped.map(([u, v]) => [u - u0, v - v0]);
+      const area = polygonArea(uv);
+      if (token === this.fillToken && fw >= 0.1 && fd >= 0.1 && area >= 0.05) {
+        const partId = run.partId || 'bld-floor';
+        const baseOpts = run.slabOpts || this.brushOpts || {};
+        const wx0 = p0.x + ax * umin + vx * vmin;
+        const wz0 = p0.z + az * umin + vz * vmin;
+        const cc = Math.cos(ry);
+        const cs = Math.sin(ry);
+        const cxm = wx0 + (fw / 2) * cc + (fd / 2) * cs;
+        const czm = wz0 - (fw / 2) * cs + (fd / 2) * cc;
+        const checkY = partId === 'bld-ceiling'
+          ? run.startY + (baseOpts.height ?? this.storeyHeight ?? 3.0)
+          : run.startY;
+        if (this.slabFootprintOverlaps(cxm, czm, fw, fd, ry, checkY)) {
+          skipped++;
+        } else {
+          const opts = { ...baseOpts, width: +fw.toFixed(4), depth: +fd.toFixed(4) };
+          if (partId === 'bld-ceiling' && opts.height == null) opts.height = this.storeyHeight;
+          // если контур не равен полному прямоугольнику — сохраняем точный полигон clip
+          if (uv.length !== 4 || area < fw * fd * 0.995) {
+            opts.clip = uv.map(([u, v]) => [+(u - umin).toFixed(4), +(v - vmin).toFixed(4)]);
+          } else {
+            opts.clip = null;
           }
-          if (run.roomMeta) opts._roomFill = run.roomMeta;
-          const entry = await this.addModule(run.partId || 'bld-floor', wx0, run.startY, wz0, ry, opts);
+          if (run.roomMeta) opts._roomFill = { ...run.roomMeta, partId };
+          const entry = await this.addModule(partId, wx0, run.startY, wz0, ry, opts);
           if (entry) { placed++; this.chainPlaced = true; }
         }
       }
@@ -1363,8 +1402,8 @@ export class Constructor {
       if (pf) {
         this.fillPolygon(pf);
       } else {
-        if (placed && (run.partId === 'bld-floor' || run.partId === 'bld-roof')) {
-          await this.refreshOpeningsFor({ part: run.partId });
+        if (placed && this.isHorizontalSlabPart(run.partId || 'bld-floor')) {
+          await this.refreshOpeningsFor({ part: run.partId || 'bld-floor' });
         }
         if (this.chainPre !== null) {
           if (this.chainPlaced) this._commit(this.chainPre);
@@ -1641,9 +1680,10 @@ export class Constructor {
         const idx = this.entries.indexOf(e);
         if (idx >= 0) this.entries.splice(idx, 1);
       }
-      const newMeta = { ...meta, face: best.pts.map((pt) => ({ x: pt.x, z: pt.z })) };
+      const partId = meta.partId || (grp.entries[0] && grp.entries[0].part) || 'bld-floor';
+      const newMeta = { ...meta, partId, face: best.pts.map((pt) => ({ x: pt.x, z: pt.z })) };
       const run = {
-        partId: 'bld-floor',
+        partId,
         points: best.pts.map((pt) => ({ x: pt.x, y: meta.levelY, z: pt.z })),
         startY: meta.levelY,
         tileW: meta.tileW,
@@ -1683,14 +1723,17 @@ export class Constructor {
     return this.snapPolygonPoint(p);
   }
 
-  /** Ховер комнаты под курсором (кисть пола без активного полигона): превью грани + текст в трее. */
+  /** Ховер комнаты под курсором (кисти пола/потолка/крыши без активного полигона): превью грани + текст в трее. */
   updateRoomHover(e) {
     const p = this.groundPoint(e);
     const face = p ? this.roomAtPoint(p.x, p.z) : null;
-    // крыша показывается на верху стен комнаты, пол — на полу
+    // крыша показывается на верху стен, потолок — на высоте height, пол — на уровне этажа
+    const baseY = this.ghost ? this.ghost.position.y : this.level;
     const hoverY = this.isRoofPart(this.brushId)
-      ? (p ? (this.roofBaseY(p.x, p.z) ?? 0) : 0)
-      : (this.ghost ? this.ghost.position.y : 0);
+      ? (p ? (this.roofBaseY(p.x, p.z) ?? this.level) : this.level)
+      : (this.brushId === 'bld-ceiling'
+        ? baseY + ((this.brushOpts && this.brushOpts.height) ?? this.storeyHeight)
+        : baseY);
     if (face !== this.hoverFace) {
       this.hoverFace = face;
       if (face) {
@@ -1732,15 +1775,21 @@ export class Constructor {
     this.endpointSnap = null;
     if (dist < 1e-6) return { x: from.x, z: from.z, ry: 0, len: 0 };
     let ry = Math.atan2(-dz, dx);
-    const axes = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
-    let bestAxis = null;
-    let bestDiff = Infinity;
-    for (const a of axes) {
-      let d = Math.abs(ry - a);
-      if (d > Math.PI) d = 2 * Math.PI - d;
-      if (d < bestDiff) { bestDiff = d; bestAxis = a; }
-    }
-    if (bestDiff <= 0.35) ry = bestAxis;   // ~20°: ортогональный снап
+    const orthoAxes = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+    const diagAxes = [Math.PI / 4, 3 * Math.PI / 4, -Math.PI / 4, -3 * Math.PI / 4];
+    const nearestAxis = (list) => {
+      let best = null, diff = Infinity;
+      for (const a of list) {
+        let d = Math.abs(ry - a);
+        if (d > Math.PI) d = 2 * Math.PI - d;
+        if (d < diff) { diff = d; best = a; }
+      }
+      return { axis: best, diff };
+    };
+    const o = nearestAxis(orthoAxes);
+    const dg = nearestAxis(diagAxes);
+    if (o.diff <= 0.28) ry = o.axis;         // ~16°: ортогональный снап
+    else if (dg.diff <= 0.18) ry = dg.axis;  // ~10°: диагональный снап 45° для эркеров и скосов
     const ax = Math.cos(ry);
     const az = -Math.sin(ry);
     const proj = Math.round((dx * ax + dz * az) / GRID) * GRID;
@@ -1942,8 +1991,8 @@ export class Constructor {
       this.chainActive = true;
       this.updateGhost();
       const isSpan = this.brushId === 'fence' || this.brushId === 'bld-wall';
-      const isRect = this.brushId === 'bld-roof' || this.brushId === 'bld-gable-roof';
-      const isPoly = this.brushId === 'bld-floor';
+      const isRect = this.brushId === 'bld-gable-roof';
+      const isPoly = this.isHorizontalSlabPart(this.brushId);
       if (isPoly && this.polyDrag) {
         // клик по точке контура: замыкание при клике по первой точке, иначе — новая вершина
         this.updatePolyPreview(e);
@@ -2004,39 +2053,6 @@ export class Constructor {
       this.chainPre = this.snapshot();
       this.chainPlaced = false;
       if (isRect) {
-        // клик крышей внутри замкнутой комнаты — кроем её целиком по верху стен
-        if (this.brushId === 'bld-roof') {
-          const gp = this.groundPoint(e);
-          const face = gp ? this.roomAtPoint(gp.x, gp.z) : null;
-          if (face) {
-            this.chainPre = null;
-            this.hideRectPreview();
-            const startY = this.roofBaseY(gp.x, gp.z) ?? 0;
-            const tileW = (this.brushOpts && this.brushOpts.width) || 3;
-            const tileD = (this.brushOpts && this.brushOpts.depth) || 3;
-            const slabOpts = { ...(this.brushOpts || {}) };
-            const run = {
-              partId: 'bld-roof',
-              points: face.pts.map((pt) => ({ x: pt.x, y: startY, z: pt.z })),
-              startY,
-              tileW,
-              tileD,
-              slabOpts,
-              roomMeta: {
-                gid: this.nextRoomGid(),
-                face: face.pts.map((pt) => ({ x: pt.x, z: pt.z })),
-                levelY: startY,
-                tileW,
-                tileD,
-                opts: slabOpts,
-              },
-              ry: 0,
-              cursor: { x: gp.x, z: gp.z },
-            };
-            this.fillPolygon(run);
-            return;
-          }
-        }
         // не ставим сразу, а начинаем прямоугольник от этой точки
         let startPt;
         if (this.ghost) {
@@ -2044,7 +2060,7 @@ export class Constructor {
         } else {
           const p = this.groundPoint(e);
           if (!p) { this.chainPre = null; return; }
-          const y = this.isRoofPart(this.brushId) ? (this.roofBaseY(p.x, p.z) ?? 0) : 0;
+          const y = this.isRoofPart(this.brushId) ? (this.roofBaseY(p.x, p.z) ?? this.level) : this.level;
           startPt = { x: Math.round(p.x / GRID) * GRID, y, z: Math.round(p.z / GRID) * GRID };
         }
         this.rectDrag = {
@@ -2061,21 +2077,21 @@ export class Constructor {
         return;
       }
       if (isPoly) {
-        // клик внутри замкнутой комнаты — заливаем её целиком (Room Fill)
+        // клик внутри замкнутой комнаты — заливаем её целиком (Room Fill) для пола, потолка или плоской крыши
         const gp = this.groundPoint(e);
         const face = gp ? this.roomAtPoint(gp.x, gp.z) : null;
         if (face) {
           this.hidePolyPreview();
           this.hoverFace = null;
-          // пол устилается по полу, крыша — по верху стен комнаты
+          // пол и потолок привязаны к уровню этажа, крыша — к верху стен комнаты
           const startY = this.isRoofPart(this.brushId)
-            ? (this.roofBaseY(gp.x, gp.z) ?? 0)
-            : (this.ghost ? this.ghost.position.y : 0);
+            ? (this.roofBaseY(gp.x, gp.z) ?? this.level)
+            : (this.ghost ? this.ghost.position.y : this.level);
           const tileW = (this.brushOpts && this.brushOpts.width) || 3;
           const tileD = (this.brushOpts && this.brushOpts.depth) || 3;
           const slabOpts = { ...(this.brushOpts || {}) };
           const run = {
-            partId: 'bld-floor',
+            partId: this.brushId,
             points: face.pts.map((pt) => ({ x: pt.x, y: startY, z: pt.z })),
             startY,
             tileW,
@@ -2083,6 +2099,7 @@ export class Constructor {
             slabOpts,
             roomMeta: {
               gid: this.nextRoomGid(),
+              partId: this.brushId,
               face: face.pts.map((pt) => ({ x: pt.x, z: pt.z })),
               levelY: startY,
               tileW,
@@ -2095,17 +2112,18 @@ export class Constructor {
           this.fillPolygon(run);
           return;
         }
-        // пол: не ставим сразу, а начинаем контур полигона от этой точки
+        // пол / потолок / плоская крыша: начинаем произвольный контур полигона (или drag-прямоугольник)
         let startPt;
         if (this.ghost) {
           startPt = { x: this.ghost.position.x, y: this.ghost.position.y, z: this.ghost.position.z };
         } else {
           const p = this.groundPoint(e);
           if (!p) { this.chainPre = null; return; }
-          startPt = { x: Math.round(p.x / GRID) * GRID, y: 0, z: Math.round(p.z / GRID) * GRID };
+          const y = this.isRoofPart(this.brushId) ? (this.roofBaseY(p.x, p.z) ?? this.level) : this.level;
+          startPt = { x: Math.round(p.x / GRID) * GRID, y, z: Math.round(p.z / GRID) * GRID };
         }
         this.polyDrag = {
-          partId: 'bld-floor',
+          partId: this.brushId,
           points: [startPt],
           startY: startPt.y,
           tileW: (this.brushOpts && this.brushOpts.width) || 3,
@@ -2202,8 +2220,8 @@ export class Constructor {
       return;
     }
 
-    // показ комнаты под курсором: пол и плоская крыша заливаются кликом внутрь
-    if ((this.brushId === 'bld-floor' || this.brushId === 'bld-roof') && !this.polyDrag && !this.rectDrag) {
+    // показ комнаты под курсором: пол, потолок и плоская крыша заливаются кликом внутрь
+    if (this.isHorizontalSlabPart(this.brushId) && !this.polyDrag && !this.rectDrag) {
       this.updateRoomHover(e);
       return;
     }
@@ -2242,7 +2260,7 @@ export class Constructor {
       if (run.points.length === 1 && distStart >= 1.0) {
         // зажатый drag от первой точки: диагональ = прямоугольник (как раньше)
         const rectRun = {
-          partId: 'bld-floor',
+          partId: run.partId || 'bld-floor',
           startX: first.x, startY: first.y, startZ: first.z,
           x0: Math.min(first.x, sp.x), x1: Math.max(first.x, sp.x),
           z0: Math.min(first.z, sp.z), z1: Math.max(first.z, sp.z),
@@ -2345,8 +2363,8 @@ export class Constructor {
       else this.select(null);
       return;
     }
-    if (e.key === 'q' || e.key === 'Q' || e.key === 'й' || e.key === 'Й') { this.rotate(-1); return; }
-    if (e.key === 'e' || e.key === 'E' || e.key === 'у' || e.key === 'У') { this.rotate(1); return; }
+    if (e.key === 'q' || e.key === 'Q' || e.key === 'й' || e.key === 'Й') { this.rotate(-1, e.shiftKey ? Math.PI / 12 : Math.PI / 2); return; }
+    if (e.key === 'e' || e.key === 'E' || e.key === 'у' || e.key === 'У') { this.rotate(1, e.shiftKey ? Math.PI / 12 : Math.PI / 2); return; }
     if (e.code === 'KeyF') { this.focusSelected(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { this.deleteSelected(); e.preventDefault(); }
   }
@@ -2419,8 +2437,8 @@ export class Constructor {
     this.notify();
   }
 
-  rotate(dir) {
-    const d = dir * Math.PI / 2;
+  rotate(dir, step = Math.PI / 2) {
+    const d = dir * step;
     if (this.selected) {
       const pre = this.snapshot();
       const e = this.selected;
@@ -2432,7 +2450,7 @@ export class Constructor {
       this._commit(pre);
       this.notify();
       // поворот лестницы/шахты/плиты сдвигает проём на плите
-      if (this.isVerticalPart(e.part) || e.part === 'bld-floor' || e.part === 'bld-roof') {
+      if (this.isVerticalPart(e.part) || this.isHorizontalSlabPart(e.part)) {
         this.refreshOpeningsFor(e).catch((err) => console.error('openings', err));
       }
     } else if (this.ghost) {
@@ -2452,7 +2470,7 @@ export class Constructor {
       this.helper.updateMatrixWorld(true);
       this._commit(pre);
       this.notify();
-      if (this.isVerticalPart(e.part) || e.part === 'bld-floor' || e.part === 'bld-roof') {
+      if (this.isVerticalPart(e.part) || this.isHorizontalSlabPart(e.part)) {
         this.refreshOpeningsFor(e).catch((err) => console.error('openings', err));
       }
     } else {
@@ -2511,7 +2529,7 @@ export class Constructor {
     }
     this.notify();
     // правка параметров лестницы/шахты/плиты меняет проёмы — пересчитать (с дебаунсом)
-    if (this.isVerticalPart(entry.part) || entry.part === 'bld-floor' || entry.part === 'bld-roof') {
+    if (this.isVerticalPart(entry.part) || this.isHorizontalSlabPart(entry.part)) {
       this.scheduleOpeningsRefresh();
     }
   }

@@ -33,6 +33,16 @@ export function slab(w, h, d, mat, tile = 2, { bevel = 0.012 } = {}) {
   return m;
 }
 
+/** Плоская плита без фасок (метры/тайл) — стыкуется вплотную без швов и «шахматки». */
+export function flatSlab(w, h, d, mat, tile = 2) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  boxUV(g, 1 / tile);
+  const m = new THREE.Mesh(g, mat);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
 /** Труба с UV (метры/тайл). */
 export function pipe(len, radius, axis, mat, tile = 1) {
   const g = tubeGeometry(len, radius, axis, 12);
@@ -135,8 +145,8 @@ export function wallSurface(p, materials, { litWindows = null, tile = 2.5, simpl
   const band = (x, y, w, h) => {
     if (w <= 0.001 || h <= 0.001) return;
     const geo = new THREE.BoxGeometry(w, h, t);
-    boxUV(geo, 1 / tile);
     geo.translate(x + w / 2, y + h / 2, 0);
+    boxUV(geo, 1 / tile);
     bandGeos.push(geo);
   };
 
@@ -205,10 +215,28 @@ export function wallSurface(p, materials, { litWindows = null, tile = 2.5, simpl
   return { group: g, layout: L };
 }
 
+/** Знаковая площадь 2D-полигона [[x,z],...]: >0 для CCW, <0 для CW. */
+function signedPolyArea(pts) {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, z1] = pts[i];
+    const [x2, z2] = pts[(i + 1) % pts.length];
+    a += x1 * z2 - x2 * z1;
+  }
+  return a / 2;
+}
+
+/** Привести полигон [[x,z],...] к нужной ориентации (ccw=true → против часовой). */
+function orientPoly(pts, ccw = true) {
+  const area = signedPolyArea(pts);
+  if (ccw ? area < 0 : area > 0) return [...pts].reverse();
+  return pts;
+}
+
 /**
- * Все прямоугольные проёмы плиты в локальных осях (origin — угол, x вправо, z наружу):
- * авто-проёмы holesAuto (под лестницы/шахты), контуры clipHoles и ручной проём hole*.
- * Дубли совпадающих прямоугольников схлопываются. Пустой массив — сплошная плита.
+ * Все проёмы плиты в локальных осях (origin — угол, x вправо, z наружу):
+ * авто-проёмы holesAuto (под лестницы/шахты), полигональные clipHoles и ручной проём hole*.
+ * Возвращает объекты { x, z, w, d, kind, poly? }. Дубли схлопываются.
  */
 export function slabHoleRects(o) {
   const w = o.width || 3;
@@ -217,12 +245,35 @@ export function slabHoleRects(o) {
   const seen = new Set();
   const push = (r) => {
     if (!r) return;
-    const x0 = Math.max(0.05, Math.min(w - 0.1, r.x));
-    const z0 = Math.max(0.05, Math.min(d - 0.1, r.z));
-    const x1 = Math.max(x0 + 0.05, Math.min(w - 0.05, r.x + r.w));
-    const z1 = Math.max(z0 + 0.05, Math.min(d - 0.05, r.z + r.d));
+    let rx = r.x;
+    let rz = r.z;
+    let rw = r.w;
+    let rd = r.d;
+    const hasPoly = Array.isArray(r.poly) && r.poly.length >= 3;
+    if (!Number.isFinite(rx) || !Number.isFinite(rz) || !Number.isFinite(rw) || !Number.isFinite(rd)) {
+      if (hasPoly) {
+        const xs = r.poly.map((p) => p[0]);
+        const zs = r.poly.map((p) => p[1]);
+        rx = Math.min(...xs); rz = Math.min(...zs);
+        rw = Math.max(...xs) - rx; rd = Math.max(...zs) - rz;
+      } else if (Number.isFinite(r.cx) && Number.isFinite(r.cz) && Number.isFinite(r.w) && Number.isFinite(r.d)) {
+        rx = r.cx - r.w / 2; rz = r.cz - r.d / 2;
+        rw = r.w; rd = r.d;
+      } else {
+        return;
+      }
+    }
+    if (!Number.isFinite(rx) || !Number.isFinite(rz) || !Number.isFinite(rw) || !Number.isFinite(rd)) return;
+    // Не обрезаем на 5 см от края — разрешаем проёму доходить до границы плиты (без бетонной перемычки).
+    const x0 = Math.max(0, Math.min(w - 0.05, rx));
+    const z0 = Math.max(0, Math.min(d - 0.05, rz));
+    const x1 = Math.max(x0 + 0.05, Math.min(w, rx + rw));
+    const z1 = Math.max(z0 + 0.05, Math.min(d, rz + rd));
     if (x1 - x0 < 0.15 || z1 - z0 < 0.15) return;
-    const rect = { x: x0, z: z0, w: x1 - x0, d: z1 - z0, kind: r.kind || 'stair' };
+    const poly = hasPoly
+      ? r.poly.map(([px, pz]) => [Math.max(0, Math.min(w, px)), Math.max(0, Math.min(d, pz))])
+      : null;
+    const rect = { x: x0, z: z0, w: x1 - x0, d: z1 - z0, kind: r.kind || 'stair', poly };
     const key = [rect.x, rect.z, rect.w, rect.d].map((v) => Math.round(v * 50)).join(',');
     if (seen.has(key)) return;
     seen.add(key);
@@ -232,10 +283,14 @@ export function slabHoleRects(o) {
   for (const r of autos) push(r);
   if (Array.isArray(o.clipHoles)) {
     for (const h of o.clipHoles) {
-      if (!Array.isArray(h) || !h.length) continue;
+      if (!Array.isArray(h) || h.length < 3) continue;
       const xs = h.map((p) => p[0]);
       const zs = h.map((p) => p[1]);
-      push({ x: Math.min(...xs), z: Math.min(...zs), w: Math.max(...xs) - Math.min(...xs), d: Math.max(...zs) - Math.min(...zs) });
+      push({
+        x: Math.min(...xs), z: Math.min(...zs),
+        w: Math.max(...xs) - Math.min(...xs), d: Math.max(...zs) - Math.min(...zs),
+        poly: h,
+      });
     }
   }
   // ручной проём (или легаси авто-проём старой сцены, где holesAuto ещё нет)
@@ -246,21 +301,30 @@ export function slabHoleRects(o) {
 }
 
 /**
- * Плоская плита экструзией: верх в y=0, тело вниз на th (как полосы у обычной плиты).
+ * Плоская плита экструзией: верх в y=0, тело вниз на th (без фасок и швов).
  * clip — контур [[x,z],...] в локальных осях или null (полный прямоугольник w×d);
- * rects — прямоугольные отверстия. liftY сдвигает плиту вверх (кровля: настил 0..dt).
+ * rects — проёмы {x,z,w,d,poly?}. liftY сдвигает плиту вверх (кровля/потолок).
  */
 export function extrudedSlabGeometry(w, d, th, rects, tile = 2, clip = null, liftY = 0) {
-  const shape = Array.isArray(clip) && clip.length >= 3
-    ? new THREE.Shape(clip.map(([x, z]) => new THREE.Vector2(x, z)))
-    : new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(w, 0), new THREE.Vector2(w, d), new THREE.Vector2(0, d)]);
+  const outerPts = orientPoly(
+    Array.isArray(clip) && clip.length >= 3
+      ? clip
+      : [[0, 0], [w, 0], [w, d], [0, d]],
+    true,
+  );
+  const shape = new THREE.Shape(outerPts.map(([x, z]) => new THREE.Vector2(x, z)));
+  const EPS = 0.01;
   for (const r of rects || []) {
-    shape.holes.push(new THREE.Path([
-      new THREE.Vector2(r.x, r.z),
-      new THREE.Vector2(r.x + r.w, r.z),
-      new THREE.Vector2(r.x + r.w, r.z + r.d),
-      new THREE.Vector2(r.x, r.z + r.d),
-    ]));
+    const raw = Array.isArray(r.poly) && r.poly.length >= 3
+      ? r.poly
+      : [[r.x, r.z], [r.x + r.w, r.z], [r.x + r.w, r.z + r.d], [r.x, r.z + r.d]];
+    // Для Shape.holes отверстие должно быть чуть внутри внешнего прямоугольника (без вырождения earcut)
+    const clamped = !clip
+      ? raw.map(([px, pz]) => [Math.max(EPS, Math.min(w - EPS, px)), Math.max(EPS, Math.min(d - EPS, pz))])
+      : raw;
+    if (Math.abs(signedPolyArea(clamped)) < 0.02) continue;
+    const holePts = orientPoly(clamped, false);
+    shape.holes.push(new THREE.Path(holePts.map(([x, z]) => new THREE.Vector2(x, z))));
   }
   const geo = new THREE.ExtrudeGeometry(shape, { depth: th, bevelEnabled: false });
   geo.rotateX(Math.PI / 2);   // верх плиты в y=0, тело вниз на th
@@ -270,59 +334,71 @@ export function extrudedSlabGeometry(w, d, th, rects, tile = 2, clip = null, lif
   return geo;
 }
 
-/** Плита перекрытия: плита + кромка + балки снизу. */
+/**
+ * Собрать плоскую горизонтальную плиту с произвольным контуром clip и проёмами holeRects.
+ * Используется для пола (bld-floor), потолка (bld-ceiling) и настила кровли (bld-roof).
+ * @param {THREE.Group} g
+ * @param {{width:number,depth:number,thickness:number,clip?:Array,liftY?:number,name?:string}} cfg
+ */
+export function buildFlatSlabBody(g, cfg, holeRects, surf, tile = 2) {
+  const { width: w, depth: d, thickness: th, clip = null, liftY = 0, name = 'Slab' } = cfg;
+  const clipped = Array.isArray(clip) && clip.length >= 3;
+  const hasHoles = holeRects.length > 0;
+  const singleRect = !clipped && holeRects.length === 1 && !holeRects[0].poly ? holeRects[0] : null;
+  const touchesEdge = singleRect && (
+    singleRect.x <= 0.015 || singleRect.z <= 0.015
+    || singleRect.x + singleRect.w >= w - 0.015 || singleRect.z + singleRect.d >= d - 0.015
+  );
+
+  if (touchesEdge) {
+    // Проём касается края прямоугольной плиты: режем на 1–3 плоские полосы без фасок,
+    // чтобы край проёма оставался полностью открытым (без бетонной перемычки).
+    const x0 = singleRect.x, z0 = singleRect.z, x1 = x0 + singleRect.w, z1 = z0 + singleRect.d;
+    const band = (bw, bd, bx, bz, tag) => {
+      if (bw <= 0.005 || bd <= 0.005) return;
+      add(g, flatSlab(bw, th, bd, surf, tile), `${name}_${tag}`, bx + bw / 2, liftY - th / 2, bz + bd / 2);
+    };
+    band(w, z0, 0, 0, 'F');
+    band(w, d - z1, 0, z1, 'B');
+    band(x0, singleRect.d, 0, z0, 'L');
+    band(w - x1, singleRect.d, x1, z0, 'R');
+  } else if (clipped || hasHoles) {
+    // Полигональный контур и/или проёмы внутри: одна цельная плоская плита без единого шва.
+    const m = new THREE.Mesh(extrudedSlabGeometry(w, d, th, holeRects, tile, clipped ? clip : null, liftY), surf);
+    m.name = name;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    g.add(m);
+  } else {
+    add(g, flatSlab(w, th, d, surf, tile), name, w / 2, liftY - th / 2, d / 2);
+  }
+}
+
+/** Плита перекрытия: абсолютно плоская плита без фасок/швов + опциональные кромка/балки/ограждение проёма. */
 export function floorSlab(p, materials, { tile = 2, metalTile = 1 } = {}) {
   const g = new THREE.Group();
   g.name = 'Floor';
   const surf = materials.surface || materials.frame;
   const metal = materials.metal || materials.frame;
 
-  const w = p.width, d = p.depth, th = p.thickness ?? 0.25;
-  // проёмы в перекрытии (под лестницу/лифт): один — полосами, несколько — экструзией с отверстиями
+  const w = p.width, d = p.depth, th = p.thickness ?? 0.12;
   const holeRects = slabHoleRects(p);
-  const hole = holeRects.length === 1
-    ? { ...holeRects[0], x0: holeRects[0].x, z0: holeRects[0].z, x1: holeRects[0].x + holeRects[0].w, z1: holeRects[0].z + holeRects[0].d }
-    : null;
   const hasHoles = holeRects.length > 0;
-  if (hole) {
-    hole.x1 = hole.x0 + hole.w;
-    hole.z1 = hole.z0 + hole.d;
-    const band = (bw, bd, bx, bz) => {
-      if (bw <= 0.01 || bd <= 0.01) return;
-      add(g, slab(bw, th, bd, surf, tile), `Slab_${Math.round(bx * 10)}_${Math.round(bz * 10)}`, bx + bw / 2, -th / 2, bz + bd / 2);
-    };
-    band(w, hole.z0, 0, 0);                       // передняя полоса
-    band(w, d - hole.z1, 0, hole.z1);             // задняя
-    band(hole.x0, hole.d, 0, hole.z0);            // левая
-    band(w - hole.x1, hole.d, hole.x1, hole.z0);  // правая
-    // ограждение проёма по периметру
-    if (p.holeRail) {
-      const rh = p.holeRailH ?? 0.9;
-      add(g, slab(hole.w + 0.08, rh, 0.08, metal, metalTile), 'HoleRail_F', hole.x0 + hole.w / 2, rh / 2, hole.z0 - 0.04);
-      add(g, slab(hole.w + 0.08, rh, 0.08, metal, metalTile), 'HoleRail_B', hole.x0 + hole.w / 2, rh / 2, hole.z1 + 0.04);
-      add(g, slab(0.08, rh, hole.d, metal, metalTile), 'HoleRail_L', hole.x0 - 0.04, rh / 2, hole.z0 + hole.d / 2);
-      add(g, slab(0.08, rh, hole.d, metal, metalTile), 'HoleRail_R', hole.x1 + 0.04, rh / 2, hole.z0 + hole.d / 2);
-    }
-  }
-  // clip: плита обрезана по контуру комнаты (полигонная заливка пола) — без парапета и балок
   const clipped = Array.isArray(p.clip) && p.clip.length >= 3;
-  if (hole) {
-    // плиты по полосам уже добавлены
-  } else if (clipped) {
-    // клипованная плита: контур комнаты + все проёмы отверстиями (clipHoles/holesAuto)
-    const m = new THREE.Mesh(extrudedSlabGeometry(w, d, th, holeRects, tile, p.clip), surf);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    g.add(m);
-  } else if (hasHoles) {
-    // несколько проёмов в одной плите (лестница + шахта): экструзия с отверстиями
-    const m = new THREE.Mesh(extrudedSlabGeometry(w, d, th, holeRects, tile), surf);
-    m.name = 'Slab';
-    m.castShadow = true;
-    m.receiveShadow = true;
-    g.add(m);
-  } else {
-    add(g, slab(w, th, d, surf, tile), 'Slab', w / 2, -th / 2, d / 2);
+
+  buildFlatSlabBody(g, { width: w, depth: d, thickness: th, clip: p.clip, liftY: 0, name: 'Slab' }, holeRects, surf, tile);
+
+  // ограждение проёмов по периметру (если включено)
+  if (p.holeRail && hasHoles) {
+    const rh = p.holeRailH ?? 0.9;
+    holeRects.forEach((h, idx) => {
+      const sfx = idx ? `_${idx}` : '';
+      const x0 = h.x, z0 = h.z, x1 = h.x + h.w, z1 = h.z + h.d;
+      add(g, slab(h.w + 0.08, rh, 0.08, metal, metalTile), `HoleRail_F${sfx}`, x0 + h.w / 2, rh / 2, z0 - 0.04);
+      add(g, slab(h.w + 0.08, rh, 0.08, metal, metalTile), `HoleRail_B${sfx}`, x0 + h.w / 2, rh / 2, z1 + 0.04);
+      add(g, slab(0.08, rh, h.d, metal, metalTile), `HoleRail_L${sfx}`, x0 - 0.04, rh / 2, z0 + h.d / 2);
+      add(g, slab(0.08, rh, h.d, metal, metalTile), `HoleRail_R${sfx}`, x1 + 0.04, rh / 2, z0 + h.d / 2);
+    });
   }
 
   if (!clipped && !hasHoles && p.edge === 'parapet') {
@@ -336,8 +412,8 @@ export function floorSlab(p, materials, { tile = 2, metalTile = 1 } = {}) {
     add(g, slab(w, 0.06, 0.08, metal, metalTile), 'Edge_B', w / 2, 0.03, d - 0.04);
   }
 
-  if (!clipped && !hasHoles && p.beams !== false && (p.beams ?? 3) > 0) {
-    const n = Math.max(1, Math.round(p.beams ?? 3));
+  if (!clipped && !hasHoles && p.beams !== false && (p.beams ?? 0) > 0) {
+    const n = Math.max(1, Math.round(p.beams));
     for (let i = 0; i < n; i++) {
       const x = (w * (i + 0.5)) / n;
       add(g, slab(0.12, 0.22, d - 0.1, metal, metalTile), `Beam_${i}`, x, -th - 0.11, d / 2);

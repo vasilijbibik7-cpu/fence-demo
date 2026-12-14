@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 
 import { partStats, add } from '../shared.js';
-import { slab, pipe, floorSlab, slabHoleRects, extrudedSlabGeometry } from './common.js';
+import { slab, pipe, floorSlab, slabHoleRects, buildFlatSlabBody } from './common.js';
 
 export const FLOOR_MODULE_DEFAULTS = {
   width: 3.0,        // ширина плиты, м
@@ -64,47 +64,37 @@ export function createRoofModule(options = {}, materials) {
   const surf = materials.surface || materials.frame;
   const metal = materials.metal || materials.frame;
 
-  // проёмы в кровле (под лестницу/лифт): один — настил полосами, несколько — экструзией;
-  // клипованный настил (заливка комнаты) — экструзия по контуру с отверстиями
+  // проёмы в кровле (под лестницу/лифт) и полигональный контур clip — плоский настил без фасок и швов
   const holeRects = slabHoleRects(o);
   const clipped = Array.isArray(o.clip) && o.clip.length >= 3;
-  const hole = holeRects.length === 1 ? holeRects[0] : null;
   const overHole = (cx, cz) => holeRects.some((r) => cx > r.x - 0.15 && cx < r.x + r.w + 0.15 && cz > r.z - 0.15 && cz < r.z + r.d + 0.15);
   const dt = o.deckThickness;
-  if (clipped) {
-    const m = new THREE.Mesh(extrudedSlabGeometry(o.width, o.depth, dt, holeRects, 2, o.clip, dt), surf);
-    m.name = 'Deck';
-    m.castShadow = true;
-    m.receiveShadow = true;
-    group.add(m);
-  } else if (hole) {
-    const x0 = hole.x, z0 = hole.z, x1 = hole.x + hole.w, z1 = hole.z + hole.d;
-    const band = (bw, bd, bx, bz) => {
-      if (bw <= 0.01 || bd <= 0.01) return;
-      add(group, slab(bw, dt, bd, surf, 2), `Deck_${Math.round(bx * 10)}_${Math.round(bz * 10)}`, bx + bw / 2, dt / 2, bz + bd / 2);
-    };
-    band(o.width, z0, 0, 0);
-    band(o.width, o.depth - z1, 0, z1);
-    band(x0, hole.d, 0, z0);
-    band(o.width - x1, hole.d, x1, z0);
-  } else if (holeRects.length > 1) {
-    const m = new THREE.Mesh(extrudedSlabGeometry(o.width, o.depth, dt, holeRects, 2, null, dt), surf);
-    m.name = 'Deck';
-    m.castShadow = true;
-    m.receiveShadow = true;
-    group.add(m);
-  } else {
-    add(group, slab(o.width, o.deckThickness, o.depth, surf, 2), 'Deck',
-      o.width / 2, o.deckThickness / 2, o.depth / 2);
-  }
+  buildFlatSlabBody(group, {
+    width: o.width, depth: o.depth, thickness: dt, clip: o.clip, liftY: dt, name: 'Deck',
+  }, holeRects, surf, 2);
 
-  // парапет (вокруг проёма не строим; у клипованных кусков кровли парапета нет)
+  // парапет: для прямоугольника по 4 сторонам, для полигонального здания (clip) — вдоль рёбер контура
   const p = o.parapet;
-  if (p > 0 && !holeRects.length && !clipped) {
-    add(group, slab(o.width, p, 0.12, surf, 2), 'Parapet_F', o.width / 2, p / 2, 0.06);
-    add(group, slab(o.width, p, 0.12, surf, 2), 'Parapet_B', o.width / 2, p / 2, o.depth - 0.06);
-    add(group, slab(0.12, p, o.depth, surf, 2), 'Parapet_L', 0.06, p / 2, o.depth / 2);
-    add(group, slab(0.12, p, o.depth, surf, 2), 'Parapet_R', o.width - 0.06, p / 2, o.depth / 2);
+  if (p > 0 && !holeRects.length) {
+    if (clipped) {
+      const pts = o.clip;
+      for (let i = 0; i < pts.length; i++) {
+        const [x1, z1] = pts[i];
+        const [x2, z2] = pts[(i + 1) % pts.length];
+        const dx = x2 - x1;
+        const dz = z2 - z1;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.08) continue;
+        const ry = Math.atan2(-dz, dx);
+        add(group, slab(len, p, 0.12, surf, 2), `Parapet_${i}`,
+          (x1 + x2) / 2, p / 2, (z1 + z2) / 2, [0, ry, 0]);
+      }
+    } else {
+      add(group, slab(o.width, p, 0.12, surf, 2), 'Parapet_F', o.width / 2, p / 2, 0.06);
+      add(group, slab(o.width, p, 0.12, surf, 2), 'Parapet_B', o.width / 2, p / 2, o.depth - 0.06);
+      add(group, slab(0.12, p, o.depth, surf, 2), 'Parapet_L', 0.06, p / 2, o.depth / 2);
+      add(group, slab(0.12, p, o.depth, surf, 2), 'Parapet_R', o.width - 0.06, p / 2, o.depth / 2);
+    }
   }
 
   // вентиляционные трубы (не над проёмом; клипованные куски — голый настил)

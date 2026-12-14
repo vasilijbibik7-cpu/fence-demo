@@ -131,45 +131,60 @@ export function createElevator(options = {}, materials) {
   const W = Math.max(0.8, o.width);
   const D = Math.max(0.8, o.depth);
   const th = o.thickness;
+  const ubox = (w, h, d, tile = 2) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    boxUV(g, 1 / tile);
+    return g;
+  };
 
-  // три глухие стенки шахты (передняя — с дверьми)
-  add(group, new THREE.Mesh(new THREE.BoxGeometry(W, H, th), surf), 'WallBack', W / 2, H / 2, D - th / 2);
-  add(group, new THREE.Mesh(new THREE.BoxGeometry(th, H, D), surf), 'WallLeft', th / 2, H / 2, D / 2);
-  add(group, new THREE.Mesh(new THREE.BoxGeometry(th, H, D), surf), 'WallRight', W - th / 2, H / 2, D / 2);
-  // потолок кабины
-  add(group, new THREE.Mesh(new THREE.BoxGeometry(W, th, D), metal), 'Ceiling', W / 2, H - th / 2, D / 2);
-  // пол кабины (вровень с этажом)
-  add(group, new THREE.Mesh(new THREE.BoxGeometry(W, th, D), metal), 'Floor', W / 2, -th / 2, D / 2);
+  // три глухие стенки шахты (передняя z=0 — с дверьми)
+  add(group, new THREE.Mesh(ubox(W, H, th, 2), surf), 'WallBack', W / 2, H / 2, D - th / 2);
+  add(group, new THREE.Mesh(ubox(th, H, D, 2), surf), 'WallLeft', th / 2, H / 2, D / 2);
+  add(group, new THREE.Mesh(ubox(th, H, D, 2), surf), 'WallRight', W - th / 2, H / 2, D / 2);
+  // перекрытие кабины (имя CabTop, а не Ceiling — чтобы не скрывалось в режиме интерьера)
+  add(group, new THREE.Mesh(ubox(W - 2 * th, th, D - 2 * th, 1), metal), 'CabTop', W / 2, H - th / 2, D / 2);
+  // пол кабины внутри шахты (0..th, без z-fighting с плитой перекрытия под шахтой)
+  add(group, new THREE.Mesh(ubox(W - 2 * th, th, D - 2 * th, 1), metal), 'CabFloor', W / 2, th / 2, D / 2);
 
   // передняя стенка с проёмом под двери
   const dw = Math.min(W - 2 * th, Math.max(0.6, o.doorW));
   const dh = Math.min(H - 0.2, Math.max(1.6, o.doorH));
   const dx0 = (W - dw) / 2;
-  const frame = (w, h, x, y) => add(group, new THREE.Mesh(new THREE.BoxGeometry(w, h, th), metal), `Frame_${Math.round(x * 10)}_${Math.round(y * 10)}`, x, y, th / 2);
-  frame(W, H - dh, W / 2, dh + (H - dh) / 2);          // над дверью
-  frame(dx0, dh, dx0 / 2, dh / 2);                     // слева
-  frame(W - (dx0 + dw), dh, dx0 + dw + (W - dx0 - dw) / 2, dh / 2);  // справа
+  const frame = (w, h, x, y) => {
+    if (w <= 0.005 || h <= 0.005) return;
+    add(group, new THREE.Mesh(ubox(w, h, th, 1), metal), `Frame_${Math.round(x * 10)}_${Math.round(y * 10)}`, x, y, th / 2);
+  };
+  frame(W, H - dh, W / 2, dh + (H - dh) / 2);                         // над дверью
+  frame(dx0, dh, dx0 / 2, dh / 2);                                     // слева
+  frame(W - (dx0 + dw), dh, dx0 + dw + (W - dx0 - dw) / 2, dh / 2);    // справа
 
   // створки дверей
   if (o.doors) {
     const leafMat = o.glass ? glass : metal;
     const lw = dw / 2 - 0.01;
-    add(group, new THREE.Mesh(new THREE.BoxGeometry(lw, dh - 0.08, 0.04), leafMat), 'Leaf_L', dx0 + lw / 2, (dh - 0.08) / 2, th / 2 - 0.03);
-    add(group, new THREE.Mesh(new THREE.BoxGeometry(lw, dh - 0.08, 0.04), leafMat), 'Leaf_R', dx0 + dw - lw / 2, (dh - 0.08) / 2, th / 2 - 0.03);
-    add(group, new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.9, 0.05), metal), 'Handle', dx0 + lw - 0.08, 1.0, th / 2 - 0.06);
+    add(group, new THREE.Mesh(ubox(lw, dh - 0.08, 0.04, 1), leafMat), 'Leaf_L', dx0 + lw / 2, (dh - 0.08) / 2, th / 2 - 0.025);
+    add(group, new THREE.Mesh(ubox(lw, dh - 0.08, 0.04, 1), leafMat), 'Leaf_R', dx0 + dw - lw / 2, (dh - 0.08) / 2, th / 2 - 0.025);
+    add(group, new THREE.Mesh(ubox(0.03, 0.9, 0.05, 1), metal), 'Handle', dx0 + lw - 0.08, 1.0, th / 2 - 0.055);
   }
 
-  // панель вызова
+  // панель вызова — на передней стенке справа от проёма дверей
   if (o.callPanel) {
-    add(group, new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.05), metal), 'CallPanel', W + 0.02, 1.15, 0.3);
+    const panelX = Math.min(W - 0.08, dx0 + dw + Math.max(0.08, (W - dx0 - dw) / 2));
+    add(group, new THREE.Mesh(ubox(0.12, 0.24, 0.04, 1), metal), 'CallPanel', panelX, 1.15, -0.02);
   }
 
-  // ограждение проёма на этаже (вокруг шахты по переднему краю)
+  // П-образное ограждение вокруг трёх глухих сторон проёма (передний вход к дверям открыт)
   if (o.railings) {
     const rh = 0.95;
-    add(group, new THREE.Mesh(new THREE.BoxGeometry(0.05, rh, 0.05), metal), 'Guard_L', -0.05, rh / 2, -0.05);
-    add(group, new THREE.Mesh(new THREE.BoxGeometry(0.05, rh, 0.05), metal), 'Guard_R', W + 0.05, rh / 2, -0.05);
-    add(group, new THREE.Mesh(tubeGeometry(0.9, 0.02, 'x', 8), metal), 'GuardRail', W / 2, rh, D + 0.05);
+    const m = 0.04;
+    for (const [tag, px, pz] of [
+      ['FL', -m, -m], ['FR', W + m, -m], ['BL', -m, D + m], ['BR', W + m, D + m],
+    ]) {
+      add(group, new THREE.Mesh(ubox(0.04, rh, 0.04, 1), metal), `GuardPost_${tag}`, px, rh / 2, pz);
+    }
+    add(group, new THREE.Mesh(tubeGeometry(W + 2 * m, 0.02, 'x', 8), metal), 'GuardRail_B', W / 2, rh, D + m);
+    add(group, new THREE.Mesh(tubeGeometry(D + 2 * m, 0.02, 'z', 8), metal), 'GuardRail_L', -m, rh, D / 2);
+    add(group, new THREE.Mesh(tubeGeometry(D + 2 * m, 0.02, 'z', 8), metal), 'GuardRail_R', W + m, rh, D / 2);
   }
 
   group.userData = { part: 'bld-elevator', options: o, stats: partStats(group) };

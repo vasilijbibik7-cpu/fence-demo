@@ -54,24 +54,26 @@ function wallWithOpening(group, o, materials) {
   const door = o.variant === 'door';
 
   const ow = door
-    ? Math.max(0.6, Math.min(W - 0.8, o.doorW))
-    : Math.max(0.4, Math.min(W - 0.8, o.openW));
+    ? Math.max(0.6, Math.min(W - 0.24, o.doorW))
+    : Math.max(0.4, Math.min(W - 0.24, o.openW));
   const oh = door
     ? Math.max(1.6, Math.min(H - 0.1, o.doorH))
-    : Math.max(0.4, Math.min(H - 0.75, o.openH));
-  const y0 = door ? 0 : Math.max(0.05, Math.min(H - oh - 0.35, o.openSill));
+    : Math.max(0.4, Math.min(H - 0.35, o.openH));
+  const y0 = door ? 0 : Math.max(0.05, Math.min(H - oh - 0.15, o.openSill));
   const y1 = y0 + oh;
   const cx = W / 2 + Math.max(-(W - ow) / 2, Math.min((W - ow) / 2, o.openX));
   const x0 = cx - ow / 2;
   const x1 = cx + ow / 2;
 
-  // стена вокруг проёма — одним мешем из полос
+  // стена вокруг проёма — одним мешем из полос; сначала сдвигаем в координаты стены,
+  // затем считаем boxUV(1/2) — так UV совпадают с глухой стеной без разрывов на стыках
+  const tile = 2;
   const geos = [];
   const band = (x, y, bw, bh) => {
     if (bw <= 0.002 || bh <= 0.002) return;
     const g = new THREE.BoxGeometry(bw, bh, T);
-    boxUV(g, 2);
     g.translate(x + bw / 2, y + bh / 2, 0);
+    boxUV(g, 1 / tile);
     geos.push(g);
   };
   band(0, 0, W, y0);
@@ -84,7 +86,7 @@ function wallWithOpening(group, o, materials) {
   mesh.receiveShadow = true;
   group.add(mesh);
 
-  return { cx, y0, y1, ow, oh };
+  return { cx, x0, x1, y0, y1, ow, oh };
 }
 
 /**
@@ -96,8 +98,9 @@ export function createWallModule(options = {}, materials) {
   const group = new THREE.Group();
   group.name = 'BuildingWall';
 
+  let open = null;
   if (o.variant === 'window' || o.variant === 'door') {
-    const open = wallWithOpening(group, o, materials);
+    open = wallWithOpening(group, o, materials);
     // по желанию вставки стоят в проёме сразу — одной партией
     if (o.fill) {
       const face = o.thickness / 2 + 0.01;
@@ -117,8 +120,22 @@ export function createWallModule(options = {}, materials) {
   }
 
   if (o.plinth) {
-    add(group, slab(o.width, 0.35, o.thickness + 0.06, materials.metal || materials.frame, 1),
-      'Plinth', o.width / 2, 0.175, 0);
+    const pm = materials.metal || materials.frame;
+    if (o.variant === 'door' && open) {
+      // не перегораживаем дверной проём цоколем
+      if (open.x0 > 0.04) {
+        add(group, slab(open.x0, 0.35, o.thickness + 0.06, pm, 1),
+          'Plinth_L', open.x0 / 2, 0.175, 0);
+      }
+      const rw = o.width - open.x1;
+      if (rw > 0.04) {
+        add(group, slab(rw, 0.35, o.thickness + 0.06, pm, 1),
+          'Plinth_R', open.x1 + rw / 2, 0.175, 0);
+      }
+    } else {
+      add(group, slab(o.width, 0.35, o.thickness + 0.06, pm, 1),
+        'Plinth', o.width / 2, 0.175, 0);
+    }
   }
 
   if (o.duct) {

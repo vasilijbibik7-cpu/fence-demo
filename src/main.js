@@ -97,6 +97,12 @@ function restorePersistedState() {
         if (fs.edge === 'parapet' && fs.beams === 3) { fs.edge = 'none'; fs.beams = 0; }
         if (fs.thickness === 0.25) fs.thickness = 0.12;
       }
+      // миграция старых дефолтов потолка: плоский потолок по умолчанию и высота 3.0 м (под этаж)
+      const cs = state.parts['bld-ceiling'];
+      if (cs && (saved.v ?? 1) < 4) {
+        if (!cs.style) cs.style = 'flat';
+        if (cs.height === 2.8) cs.height = 3.0;
+      }
     }
     if (saved.overrides && typeof saved.overrides === 'object') state.overrides = saved.overrides;
     if (saved.part && PARTS.some((p) => p.id === saved.part)) state.part = saved.part;
@@ -108,6 +114,7 @@ function restorePersistedState() {
       // старые сцены несли «плиту с бортами» (кромка-парапет + балки) в собственных opts
       // модулей: при первом же сохранении нового формата делаем такие плиты плоскими
       if ((saved.v ?? 1) < 3) flattenLegacyFloorModules(restoredScene.modules);
+      if ((saved.v ?? 1) < 4) flattenLegacyCeilingModules(restoredScene.modules);
     }
   }
   try {
@@ -133,6 +140,14 @@ function flattenLegacyFloorModules(modules) {
   }
 }
 
+/** Миграция старых сцен: старые потолки без явного style переводим в плоские. */
+function flattenLegacyCeilingModules(modules) {
+  for (const m of modules) {
+    if (!m || m.part !== 'bld-ceiling' || !m.opts) continue;
+    if (!m.opts.style) m.opts = { ...m.opts, style: 'flat' };
+  }
+}
+
 restorePersistedState();
 
 let persistTimer = 0;
@@ -153,7 +168,7 @@ function savePersistNow() {
   } catch { /* конструктор ещё не создан */ }
   try {
     localStorage.setItem(PERSIST_KEY, JSON.stringify({
-      v: 3,
+      v: 4,
       version: 1,
       part: state.part,
       mode: state.mode,
@@ -744,7 +759,7 @@ function updateBuildList() {
   }
 }
 const buildHint = () => `<kbd>${L('ЛКМ')}</kbd> ${L('поставить')} · ${L('зажал и ведёшь — цепочка')} · ${L('забор и стены — линией клик-клик по углам')} · ${L('плитку из трея можно тянуть на поле')} · `
-  + `<kbd>WASD</kbd> ${L('панорама')} · <kbd>T</kbd> ${L('вид сверху')} · <kbd>Q</kbd><kbd>E</kbd> ${L('поворот')} · `
+  + `<kbd>WASD</kbd> ${L('панорама')} · <kbd>T</kbd> ${L('вид сверху')} · <kbd>Q</kbd><kbd>E</kbd> ${L('поворот')} (<kbd>Shift</kbd> 15°) · `
   + `<kbd>Ctrl</kbd>+<kbd>D</kbd> ${L('дубль')} · <kbd>Ctrl</kbd>+<kbd>Z</kbd> ${L('отмена')} · `
   + `<kbd>F</kbd> ${L('фокус')} · <kbd>Alt</kbd> ${L('без привязки')} · `
   + `<kbd>Delete</kbd> ${L('удалить')} · <kbd>Esc</kbd> / <kbd>${L('ПКМ')}</kbd> ${L('отмена')} · ${L('перетаскивание ПКМ — камера')}`;
@@ -1318,7 +1333,11 @@ function onPolyPreviewInfo(info) {
   clearTimeout(rectTextTimer);
   if (!info) { updateTraySelected(); return; }
   if (info.room) {
-    const action = state.part === 'bld-roof' ? L('клик закроет крышей') : L('клик зальёт пол');
+    const action = state.part === 'bld-roof'
+      ? L('клик закроет крышей')
+      : state.part === 'bld-ceiling'
+        ? L('клик закроет потолком')
+        : L('клик зальёт пол');
     el.textContent = `${L('Комната')} · ${info.area.toFixed(1)} ${L('м²')} — ${action}`;
     return;
   }
@@ -1329,9 +1348,14 @@ function onPolyPreviewInfo(info) {
       : L('В контуре нет места для плит');
     rectTextTimer = setTimeout(updateTraySelected, 2500);
   } else {
+    const kindLabel = state.part === 'bld-roof'
+      ? L('Крыша по точкам')
+      : state.part === 'bld-ceiling'
+        ? L('Потолок по точкам')
+        : L('Пол по точкам');
     el.textContent = info.closing
-      ? L('Замыкаем контур — клик зафиксирует пол')
-      : `${L('Пол по точкам')}: ${info.count} — ${L('кликайте углы комнаты')}`;
+      ? L('Замыкаем контур — клик зафиксирует плиту')
+      : `${kindLabel}: ${info.count} — ${L('кликайте углы комнаты')}`;
   }
 }
 
@@ -1365,9 +1389,11 @@ function updateTraySelected() {
     ? L('линией: клик-клик по углам или зажал и потянул')
     : part.id === 'bld-floor'
       ? L('комната: клик внутри зальёт пол, или полигон по точкам')
-      : part.id === 'bld-roof'
-        ? L('крыша: клик внутри комнаты или прямоугольник на верх стен')
-        : L('клик, тяните или ведите цепочку'));
+      : part.id === 'bld-ceiling'
+        ? L('комната: клик внутри закроет потолком, или полигон по точкам')
+        : part.id === 'bld-roof'
+          ? L('крыша: клик внутри комнаты или полигон по точкам')
+          : L('клик, тяните или ведите цепочку'));
   el.append(name, dim);
 }
 

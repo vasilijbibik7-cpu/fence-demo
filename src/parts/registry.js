@@ -697,17 +697,24 @@ export const PARTS = [
     ],
   },
   {
-    id: 'bld-ceiling', group: 'Здания · киберпанк', label: 'Подвесной потолок (сетка + панели)',
+    id: 'bld-ceiling', group: 'Здания · киберпанк', label: 'Потолок (плоский)',
     create: createCeilingModule, defaults: CEILING_DEFAULTS, building: true,
     controls: [
+      sel('style', 'Тип', [['flat', 'Плоский'], ['grid', 'Подвесная сетка']]),
       r('width', 'Ширина, м', 1, 12, 0.25),
       r('depth', 'Глубина, м', 1, 12, 0.25),
-      r('height', 'Высота подвеса, м', 2.2, 4, 0.1),
-      r('cell', 'Шаг ячейки, м', 0.5, 2, 0.05),
-      sel('lightStyle', 'Раскладка света', [['row', 'Ряд по центру'], ['lines', 'Линии'], ['scatter', 'Вразброс']]),
+      r('height', 'Высота потолка, м', 2.2, 4.5, 0.1),
+      r('thickness', 'Толщина, м', 0.04, 0.3, 0.01),
+      sel('hole', 'Проём', [['none', 'Нет'], ['stair', 'Под лестницу'], ['elevator', 'Под лифт']]),
+      r('holeW', 'Ширина проёма, м', 0.4, 6, 0.1),
+      r('holeD', 'Глубина проёма, м', 0.4, 6, 0.1),
+      r('holeX', 'Смещение проёма X, м', 0, 6, 0.1),
+      r('holeZ', 'Смещение проёма Z, м', 0, 6, 0.1),
+      r('cell', 'Шаг ячейки (сетка), м', 0.5, 2, 0.05),
+      sel('lightStyle', 'Свет (сетка)', [['row', 'Ряд по центру'], ['lines', 'Линии'], ['scatter', 'Вразброс']]),
       r('lightSpacing', 'Линии каждые N ячеек', 1, 4, 1, 2),
-      r('vents', 'Вентрешёток', 0, 4, 1, 0),
-      chk('hangers', 'Подвесы'),
+      r('vents', 'Вентрешёток (сетка)', 0, 4, 1, 0),
+      chk('hangers', 'Подвесы (сетка)'),
     ],
   },
     {
@@ -1535,27 +1542,29 @@ export function hooksFor(id, opts = null) {
     if (o.variant !== 'window' && o.variant !== 'door') return null;
     const door = o.variant === 'door';
     const ow = door
-      ? Math.max(0.6, Math.min(o.width - 0.8, o.doorW))
-      : Math.max(0.4, Math.min(o.width - 0.8, o.openW));
+      ? Math.max(0.6, Math.min(o.width - 0.24, o.doorW))
+      : Math.max(0.4, Math.min(o.width - 0.24, o.openW));
     const oh = door
       ? Math.max(1.6, Math.min(o.height - 0.1, o.doorH))
-      : Math.max(0.4, Math.min(o.height - 0.75, o.openH));
-    const y0 = door ? 0 : Math.max(0.05, Math.min(o.height - oh - 0.35, o.openSill));
+      : Math.max(0.4, Math.min(o.height - 0.35, o.openH));
+    const y0 = door ? 0 : Math.max(0.05, Math.min(o.height - oh - 0.15, o.openSill));
     const cx = o.width / 2 + Math.max(-(o.width - ow) / 2, Math.min((o.width - ow) / 2, o.openX));
     return {
       sockets: [{ kind: 'opening', x: cx, y: y0 + oh / 2, z: 0, w: ow, h: oh }],
       plugs: [],
     };
   }
-  // перекрытие/кровля: проёмы под лестницу/лифт — «розетки» на верхней плоскости плиты
-  if (id === 'bld-floor' || id === 'bld-roof') {
-    const d = id === 'bld-floor' ? FLOOR_MODULE_DEFAULTS : ROOF_MODULE_DEFAULTS;
+  // перекрытие/потолок/кровля: проёмы под лестницу/лифт — «розетки» на плоскости плиты
+  if (id === 'bld-floor' || id === 'bld-roof' || id === 'bld-ceiling') {
+    const d = id === 'bld-floor' ? FLOOR_MODULE_DEFAULTS
+      : id === 'bld-roof' ? ROOF_MODULE_DEFAULTS : CEILING_DEFAULTS;
     const o = { ...d, ...opts };
+    const sy = id === 'bld-ceiling' ? (o.height ?? 3.0) : 0;
     // несколько авто-проёмов (holesAuto): розетка на каждый
     if (Array.isArray(o.holesAuto) && o.holesAuto.length) {
       return {
         sockets: o.holesAuto.map((r) => ({
-          kind: 'hole', x: r.x + r.w / 2, y: 0, z: r.z + r.d / 2, w: r.w, h: r.d,
+          kind: 'hole', x: r.x + r.w / 2, y: sy, z: r.z + r.d / 2, w: r.w, h: r.d,
         })),
         plugs: [],
       };
@@ -1566,20 +1575,32 @@ export function hooksFor(id, opts = null) {
     const hx = Math.max(0.2, Math.min(o.width - 0.4, o.holeX ?? 0.3));
     const hz = Math.max(0.2, Math.min(o.depth - 0.4, o.holeZ ?? 0.3));
     return {
-      sockets: [{ kind: 'hole', x: hx + hw / 2, y: 0, z: hz + hd / 2, w: hw, h: hd }],
+      sockets: [{ kind: 'hole', x: hx + hw / 2, y: sy, z: hz + hd / 2, w: hw, h: hd }],
       plugs: [],
     };
   }
-  // лестница/лифт: «штекер» — центр площадки на уровне этажа (крепится в проём перекрытия)
+  // лестница/лифт: «штекер» верха (в проём перекрытия/потолка) + стыковка этаж-на-этаж
   if (id === 'bld-stair') {
     const o = { ...BUILD_STAIR_DEFAULTS, ...opts };
     const run = Math.max(1, Math.round(o.steps)) * o.treadDepth;
     const ld = o.landing ? Math.max(0.6, o.landingDepth ?? 1.1) : 0;
-    return { sockets: [], plugs: [{ kind: 'hole', x: run + ld / 2, y: o.storey, z: 0, w: o.width, h: Math.max(0.8, ld) }] };
+    return {
+      sockets: [{ kind: 'stair-stack', x: 0, y: o.storey, z: 0, w: o.width, h: o.width }],
+      plugs: [
+        { kind: 'hole', x: run + ld / 2, y: o.storey, z: 0, w: o.width, h: Math.max(0.8, ld) },
+        { kind: 'stair-stack', x: 0, y: 0, z: 0, w: o.width, h: o.width },
+      ],
+    };
   }
   if (id === 'bld-elevator') {
     const o = { ...ELEVATOR_DEFAULTS, ...opts };
-    return { sockets: [], plugs: [{ kind: 'hole', x: o.width / 2, y: o.storey, z: o.depth / 2, w: o.width, h: o.depth }] };
+    return {
+      sockets: [{ kind: 'shaft', x: o.width / 2, y: o.storey, z: o.depth / 2, w: o.width, h: o.depth }],
+      plugs: [
+        { kind: 'hole', x: o.width / 2, y: o.storey, z: o.depth / 2, w: o.width, h: o.depth },
+        { kind: 'shaft', x: o.width / 2, y: 0, z: o.depth / 2, w: o.width, h: o.depth },
+      ],
+    };
   }
   if (id === 'bld-window') {
     const o = { ...WINDOW_MODULE_DEFAULTS, ...opts };
