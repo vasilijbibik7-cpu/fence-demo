@@ -157,6 +157,9 @@
     .tray-side { display:none; }
     body.build-mode #hint { bottom:226px; }
   }
+  .level-row { display:flex; align-items:center; gap:8px; margin-top:6px; }
+  .level-row button { flex:0 0 auto; padding:5px 12px; }
+  .level-row #level-label { flex:1 1 auto; text-align:center; color:#ffd08a; font-size:12px; font-variant-numeric:tabular-nums; }
   #build-block .btns { grid-template-columns:1fr 1fr; }
   #build-block .btns .wide { grid-column:1 / -1; }
   #build-stats { color:#8fd0ff; }
@@ -254,6 +257,17 @@
       Выберите модуль — призрак следует за курсором. <kbd>ЛКМ</kbd> поставить,
       <kbd>Esc</kbd> закончить. Без кисти <kbd>ЛКМ</kbd> — выбрать и тащить.
     </p>
+    <h2>Этаж</h2>
+    <div class="level-row">
+      <button id="level-down" title="Этаж ниже (PageDown)">▼</button>
+      <span id="level-label">Этаж 0 · 0.0 м</span>
+      <button id="level-up" title="Этаж выше (PageUp)">▲</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <label>Высота этажа, м</label>
+      <input type="number" id="storey-height" class="num" min="2" max="6" step="0.1" value="3" aria-label="Высота этажа, м">
+    </div>
+
     <h2>Выбранный модуль</h2>
     <div class="btns">
       <button id="build-rot-l" title="Повернуть против часовой стрелки (Q)">⟲ 90°</button>

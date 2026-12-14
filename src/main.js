@@ -500,8 +500,18 @@ function scheduleRestyle() {
 }
 
 /** HUD конструктора: число модулей и статистика выбранного. */
+/** Подпись текущего этажа: «Этаж N · высота м». */
+function updateLevelLabel() {
+  const el = $('level-label');
+  if (!el) return;
+  const n = constructor.levelIndex;
+  const y = (n * constructor.storeyHeight).toFixed(1);
+  el.textContent = `${L('Этаж')} ${n} · ${y} ${L('м')}`;
+}
+
 function updateBuildHud() {
   schedulePersist();   // сцена/выбор могли измениться — сохраняем отложенно
+  updateLevelLabel();
   syncSelectedParams();
   updateBuildList();
   const n = constructor.count;
@@ -1742,6 +1752,21 @@ $('build-rot-l').addEventListener('click', () => constructor.rotate(-1));
 $('build-rot-r').addEventListener('click', () => constructor.rotate(1));
 $('build-up').addEventListener('click', () => constructor.lift(0.25));
 $('build-down').addEventListener('click', () => constructor.lift(-0.25));
+$('level-up').addEventListener('click', () => constructor.levelStep(1));
+$('level-down').addEventListener('click', () => constructor.levelStep(-1));
+$('storey-height').addEventListener('change', () => {
+  const v = parseFloat($('storey-height').value);
+  if (!Number.isNaN(v)) constructor.setStoreyHeight(v);
+  $('storey-height').value = constructor.storeyHeight;
+  updateLevelLabel();
+});
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) || '';
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(tag)) return;
+  if (state.mode !== 'build') return;
+  if (e.key === 'PageUp') { e.preventDefault(); constructor.levelStep(1); }
+  else if (e.key === 'PageDown') { e.preventDefault(); constructor.levelStep(-1); }
+});
 $('build-dup').addEventListener('click', () => constructor.duplicateSelected());
 $('build-undo').addEventListener('click', () => constructor.undo());
 $('build-redo').addEventListener('click', () => constructor.redo());

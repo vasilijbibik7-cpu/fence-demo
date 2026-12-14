@@ -111,7 +111,9 @@ export class Constructor {
     this.ghost = null;
     this.ghostLocalBox = null;
     this.selected = null;
-    this.level = 0;
+    this.level = 0;          // базовая высота кисти (м) = levelIndex * storeyHeight
+    this.storeyHeight = 3;   // высота этажа, м
+    this.levelIndex = 0;     // текущий этаж (0 — земля)
     this.busy = false;
     this.drag = null;
     this.pending = null;
@@ -274,6 +276,28 @@ export class Constructor {
 
   /* ---------------------------------------------------------- режим -- */
 
+  /** Установить этаж: база кисти = index * storeyHeight, граф комнат пересобирается под уровень. */
+  setLevel(index) {
+    this.levelIndex = Math.max(0, Math.round(index));
+    this.level = this.levelIndex * this.storeyHeight;
+    this.roomsDirty = true;
+    this.hoverFace = null;
+    if (this.ghost) this.ghost.position.y = this.level;
+    this.notify();
+  }
+
+  levelStep(delta) {
+    this.setLevel(this.levelIndex + delta);
+  }
+
+  setStoreyHeight(h) {
+    this.storeyHeight = Math.max(2, Math.min(6, h));
+    this.level = this.levelIndex * this.storeyHeight;
+    this.roomsDirty = true;
+    if (this.ghost) this.ghost.position.y = this.level;
+    this.notify();
+  }
+
   setEnabled(on) {
     this.enabled = !!on;
     this.controls.mouseButtons = on
@@ -425,6 +449,8 @@ export class Constructor {
 
     const captured = this.captureOpts ? this.captureOpts(partId) : null;
     this.brushOpts = optsOverride ? { ...(captured || {}), ...optsOverride } : captured;
+    // лестница/лифт всегда ровно в этаж — высота берётся из сетки этажей
+    if (this.isVerticalPart(partId)) this.brushOpts = { ...this.brushOpts, storey: this.storeyHeight };
     const g = await this.build(partId, this.brushOpts);
     if (token !== this.brushToken) {
       g.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
@@ -1319,11 +1345,13 @@ export class Constructor {
 
   /* ------------------------------------------- комнаты (граф стен) -- */
 
-  /** Замкнутые области из отрезков стен: разрезание в пересечениях, планарный граф, обход граней. */
-  buildRoomFaces() {
+  /** Замкнутые области из отрезков стен ОДНОГО этажа: разрезание, планарный граф, обход граней. */
+  buildRoomFaces(levelIndex = this.levelIndex) {
+    const baseY = levelIndex * this.storeyHeight;
     const segs = [];
     for (const e of this.entries) {
       if (e.part !== 'bld-wall') continue;
+      if (Math.abs(e.y - baseY) > 0.3) continue;   // стены только своего этажа
       const size = e.localBox.getSize(new THREE.Vector3());
       const ax = Math.cos(e.ry);
       const az = -Math.sin(e.ry);
@@ -1470,8 +1498,9 @@ export class Constructor {
   }
 
   getRoomFaces() {
-    if (this.roomsDirty || !this.roomFacesCache) {
-      this.roomFacesCache = this.buildRoomFaces();
+    if (this.roomsDirty || !this.roomFacesCache || this.roomFacesLevel !== this.levelIndex) {
+      this.roomFacesCache = this.buildRoomFaces(this.levelIndex);
+      this.roomFacesLevel = this.levelIndex;
       this.roomsDirty = false;
     }
     return this.roomFacesCache;
@@ -1507,8 +1536,8 @@ export class Constructor {
    */
   async reconcileRoomFills() {
     if (this.busy || this.drag) { this.scheduleRoomReconcile(); return; }
-    const faces = this.buildRoomFaces();
-    this.roomFacesCache = faces;
+    this.roomFacesCache = this.buildRoomFaces(this.levelIndex);
+    this.roomFacesLevel = this.levelIndex;
     this.roomsDirty = false;
     const groups = new Map();
     for (const e of this.entries) {
@@ -1525,6 +1554,8 @@ export class Constructor {
     };
     for (const grp of groups.values()) {
       const meta = grp.meta;
+      // грани строим под уровень этой комнаты (этаж = levelY / высота этажа)
+      const faces = this.buildRoomFaces(Math.round((meta.levelY || 0) / this.storeyHeight));
       const oldPts = meta.face;
       let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
       for (const p of oldPts) {
