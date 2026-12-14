@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 
 import { partStats, add } from '../shared.js';
-import { slab, pipe, floorSlab } from './common.js';
+import { slab, pipe, floorSlab, slabHoleRects, extrudedSlabGeometry } from './common.js';
 
 export const FLOOR_MODULE_DEFAULTS = {
   width: 3.0,        // ширина плиты, м
@@ -14,6 +14,7 @@ export const FLOOR_MODULE_DEFAULTS = {
   beams: 0,          // число балок снизу (0 — совсем плоский пол)
   clip: null,        // контур обрезки плиты [[x,z],...] в локальных осях (заливка комнаты)
   clipHoles: null,   // отверстия в клипованной плите [[[x,z],...], ...] (авто-проёмы)
+  holesAuto: null,   // авто-проёмы [{x,z,w,d,kind}] — может быть несколько (лестница+шахта)
   hole: 'none',      // none | stair | elevator — проём в перекрытии
   holeW: 1.2,        // ширина проёма, м
   holeD: 1.2,        // глубина проёма, м
@@ -44,6 +45,9 @@ export const ROOF_MODULE_DEFAULTS = {
   antennaHeight: 2.2,
   hatch: true,       // люк
   ac: true,          // кондиционер на кровле
+  clip: null,        // контур обрезки настила [[x,z],...] в локальных осях (заливка комнаты)
+  clipHoles: null,   // отверстия в клипованном настиле [[[x,z],...], ...] (авто-проёмы)
+  holesAuto: null,   // авто-проёмы [{x,z,w,d,kind}] — может быть несколько (лестница+шахта)
   hole: 'none',      // none | stair | elevator — проём в кровле
   holeW: 1.2,
   holeD: 1.2,
@@ -60,62 +64,71 @@ export function createRoofModule(options = {}, materials) {
   const surf = materials.surface || materials.frame;
   const metal = materials.metal || materials.frame;
 
-  // проём в кровле (под лестницу/лифт): настил из четырёх полос
-  const hole = (o.hole && o.hole !== 'none')
-    ? {
-      x0: Math.max(0.2, Math.min(o.width - 0.4, o.holeX ?? 0.3)),
-      z0: Math.max(0.2, Math.min(o.depth - 0.4, o.holeZ ?? 0.3)),
-      w: Math.max(0.4, Math.min(o.width - 0.4, o.holeW ?? 1.2)),
-      d: Math.max(0.4, Math.min(o.depth - 0.4, o.holeD ?? 1.2)),
-    }
-    : null;
+  // проёмы в кровле (под лестницу/лифт): один — настил полосами, несколько — экструзией;
+  // клипованный настил (заливка комнаты) — экструзия по контуру с отверстиями
+  const holeRects = slabHoleRects(o);
+  const clipped = Array.isArray(o.clip) && o.clip.length >= 3;
+  const hole = holeRects.length === 1 ? holeRects[0] : null;
+  const overHole = (cx, cz) => holeRects.some((r) => cx > r.x - 0.15 && cx < r.x + r.w + 0.15 && cz > r.z - 0.15 && cz < r.z + r.d + 0.15);
   const dt = o.deckThickness;
-  if (hole) {
-    const x1 = hole.x0 + hole.w;
-    const z1 = hole.z0 + hole.d;
+  if (clipped) {
+    const m = new THREE.Mesh(extrudedSlabGeometry(o.width, o.depth, dt, holeRects, 2, o.clip, dt), surf);
+    m.name = 'Deck';
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
+  } else if (hole) {
+    const x0 = hole.x, z0 = hole.z, x1 = hole.x + hole.w, z1 = hole.z + hole.d;
     const band = (bw, bd, bx, bz) => {
       if (bw <= 0.01 || bd <= 0.01) return;
       add(group, slab(bw, dt, bd, surf, 2), `Deck_${Math.round(bx * 10)}_${Math.round(bz * 10)}`, bx + bw / 2, dt / 2, bz + bd / 2);
     };
-    band(o.width, hole.z0, 0, 0);
+    band(o.width, z0, 0, 0);
     band(o.width, o.depth - z1, 0, z1);
-    band(hole.x0, hole.d, 0, hole.z0);
-    band(o.width - x1, hole.d, x1, hole.z0);
+    band(x0, hole.d, 0, z0);
+    band(o.width - x1, hole.d, x1, z0);
+  } else if (holeRects.length > 1) {
+    const m = new THREE.Mesh(extrudedSlabGeometry(o.width, o.depth, dt, holeRects, 2, null, dt), surf);
+    m.name = 'Deck';
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
   } else {
     add(group, slab(o.width, o.deckThickness, o.depth, surf, 2), 'Deck',
       o.width / 2, o.deckThickness / 2, o.depth / 2);
   }
 
-  // парапет (вокруг проёма не строим)
+  // парапет (вокруг проёма не строим; у клипованных кусков кровли парапета нет)
   const p = o.parapet;
-  if (p > 0 && !hole) {
+  if (p > 0 && !holeRects.length && !clipped) {
     add(group, slab(o.width, p, 0.12, surf, 2), 'Parapet_F', o.width / 2, p / 2, 0.06);
     add(group, slab(o.width, p, 0.12, surf, 2), 'Parapet_B', o.width / 2, p / 2, o.depth - 0.06);
     add(group, slab(0.12, p, o.depth, surf, 2), 'Parapet_L', 0.06, p / 2, o.depth / 2);
     add(group, slab(0.12, p, o.depth, surf, 2), 'Parapet_R', o.width - 0.06, p / 2, o.depth / 2);
   }
 
-  // вентиляционные трубы
-  const vents = Math.max(0, Math.round(o.vents));
+  // вентиляционные трубы (не над проёмом; клипованные куски — голый настил)
+  const vents = clipped ? 0 : Math.max(0, Math.round(o.vents));
   for (let i = 0; i < vents; i++) {
     const x = o.width * ((i + 1) / (vents + 1));
     const z = o.depth * 0.35;
+    if (overHole(x, z)) continue;
     add(group, pipe(0.8, 0.14, 'y', metal, 1), `Vent_${i}`, x, o.deckThickness + 0.4, z);
     add(group, pipe(0.26, 0.2, 'y', metal, 1), `VentCap_${i}`, x, o.deckThickness + 0.9, z);
   }
 
   // люк
-  if (o.hatch) {
+  if (o.hatch && !clipped && !overHole(o.width * 0.75, o.depth * 0.7)) {
     add(group, slab(0.8, 0.5, 0.8, metal, 1), 'Hatch', o.width * 0.75, o.deckThickness + 0.25, o.depth * 0.7);
   }
 
   // блок кондиционера
-  if (o.ac) {
+  if (o.ac && !clipped && !overHole(o.width * 0.25, o.depth * 0.65)) {
     add(group, slab(0.9, 0.6, 0.5, metal, 1), 'AC', o.width * 0.25, o.deckThickness + 0.3, o.depth * 0.65);
   }
 
   // антенна
-  if (o.antenna) {
+  if (o.antenna && !clipped && !overHole(o.width * 0.15, o.depth * 0.25)) {
     const h = o.antennaHeight;
     add(group, pipe(h, 0.04, 'y', metal, 1), 'Antenna', o.width * 0.15, o.deckThickness + h / 2, o.depth * 0.25);
     for (let i = 0; i < 3; i++) {

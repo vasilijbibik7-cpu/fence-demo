@@ -1550,10 +1550,19 @@ export function hooksFor(id, opts = null) {
       plugs: [],
     };
   }
-  // перекрытие/кровля: проём под лестницу/лифт — «розетка» на верхней плоскости плиты
+  // перекрытие/кровля: проёмы под лестницу/лифт — «розетки» на верхней плоскости плиты
   if (id === 'bld-floor' || id === 'bld-roof') {
     const d = id === 'bld-floor' ? FLOOR_MODULE_DEFAULTS : ROOF_MODULE_DEFAULTS;
     const o = { ...d, ...opts };
+    // несколько авто-проёмов (holesAuto): розетка на каждый
+    if (Array.isArray(o.holesAuto) && o.holesAuto.length) {
+      return {
+        sockets: o.holesAuto.map((r) => ({
+          kind: 'hole', x: r.x + r.w / 2, y: 0, z: r.z + r.d / 2, w: r.w, h: r.d,
+        })),
+        plugs: [],
+      };
+    }
     if (!o.hole || o.hole === 'none') return null;
     const hw = Math.max(0.4, Math.min(o.width - 0.4, o.holeW ?? 1.2));
     const hd = Math.max(0.4, Math.min(o.depth - 0.4, o.holeD ?? 1.2));

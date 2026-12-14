@@ -205,6 +205,71 @@ export function wallSurface(p, materials, { litWindows = null, tile = 2.5, simpl
   return { group: g, layout: L };
 }
 
+/**
+ * Все прямоугольные проёмы плиты в локальных осях (origin — угол, x вправо, z наружу):
+ * авто-проёмы holesAuto (под лестницы/шахты), контуры clipHoles и ручной проём hole*.
+ * Дубли совпадающих прямоугольников схлопываются. Пустой массив — сплошная плита.
+ */
+export function slabHoleRects(o) {
+  const w = o.width || 3;
+  const d = o.depth || 3;
+  const out = [];
+  const seen = new Set();
+  const push = (r) => {
+    if (!r) return;
+    const x0 = Math.max(0.05, Math.min(w - 0.1, r.x));
+    const z0 = Math.max(0.05, Math.min(d - 0.1, r.z));
+    const x1 = Math.max(x0 + 0.05, Math.min(w - 0.05, r.x + r.w));
+    const z1 = Math.max(z0 + 0.05, Math.min(d - 0.05, r.z + r.d));
+    if (x1 - x0 < 0.15 || z1 - z0 < 0.15) return;
+    const rect = { x: x0, z: z0, w: x1 - x0, d: z1 - z0, kind: r.kind || 'stair' };
+    const key = [rect.x, rect.z, rect.w, rect.d].map((v) => Math.round(v * 50)).join(',');
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(rect);
+  };
+  const autos = Array.isArray(o.holesAuto) ? o.holesAuto : [];
+  for (const r of autos) push(r);
+  if (Array.isArray(o.clipHoles)) {
+    for (const h of o.clipHoles) {
+      if (!Array.isArray(h) || !h.length) continue;
+      const xs = h.map((p) => p[0]);
+      const zs = h.map((p) => p[1]);
+      push({ x: Math.min(...xs), z: Math.min(...zs), w: Math.max(...xs) - Math.min(...xs), d: Math.max(...zs) - Math.min(...zs) });
+    }
+  }
+  // ручной проём (или легаси авто-проём старой сцены, где holesAuto ещё нет)
+  if (o.hole && o.hole !== 'none' && (!o.holeAuto || !autos.length)) {
+    push({ x: o.holeX ?? 0.3, z: o.holeZ ?? 0.3, w: o.holeW ?? 1.2, d: o.holeD ?? 1.2, kind: o.hole });
+  }
+  return out;
+}
+
+/**
+ * Плоская плита экструзией: верх в y=0, тело вниз на th (как полосы у обычной плиты).
+ * clip — контур [[x,z],...] в локальных осях или null (полный прямоугольник w×d);
+ * rects — прямоугольные отверстия. liftY сдвигает плиту вверх (кровля: настил 0..dt).
+ */
+export function extrudedSlabGeometry(w, d, th, rects, tile = 2, clip = null, liftY = 0) {
+  const shape = Array.isArray(clip) && clip.length >= 3
+    ? new THREE.Shape(clip.map(([x, z]) => new THREE.Vector2(x, z)))
+    : new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(w, 0), new THREE.Vector2(w, d), new THREE.Vector2(0, d)]);
+  for (const r of rects || []) {
+    shape.holes.push(new THREE.Path([
+      new THREE.Vector2(r.x, r.z),
+      new THREE.Vector2(r.x + r.w, r.z),
+      new THREE.Vector2(r.x + r.w, r.z + r.d),
+      new THREE.Vector2(r.x, r.z + r.d),
+    ]));
+  }
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: th, bevelEnabled: false });
+  geo.rotateX(Math.PI / 2);   // верх плиты в y=0, тело вниз на th
+  if (liftY) geo.translate(0, liftY, 0);
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tile, uv.getY(i) / tile);
+  return geo;
+}
+
 /** Плита перекрытия: плита + кромка + балки снизу. */
 export function floorSlab(p, materials, { tile = 2, metalTile = 1 } = {}) {
   const g = new THREE.Group();
@@ -213,15 +278,12 @@ export function floorSlab(p, materials, { tile = 2, metalTile = 1 } = {}) {
   const metal = materials.metal || materials.frame;
 
   const w = p.width, d = p.depth, th = p.thickness ?? 0.25;
-  // hole: проём в перекрытии (под лестницу/лифт) — плита из четырёх полос вокруг отверстия
-  const hole = (p.hole && p.hole !== 'none')
-    ? {
-      x0: Math.max(0.2, Math.min(w - 0.4, p.holeX ?? 0.3)),
-      z0: Math.max(0.2, Math.min(d - 0.4, p.holeZ ?? 0.3)),
-      w: Math.max(0.4, Math.min(w - 0.4, p.holeW ?? 1.2)),
-      d: Math.max(0.4, Math.min(d - 0.4, p.holeD ?? 1.2)),
-    }
+  // проёмы в перекрытии (под лестницу/лифт): один — полосами, несколько — экструзией с отверстиями
+  const holeRects = slabHoleRects(p);
+  const hole = holeRects.length === 1
+    ? { ...holeRects[0], x0: holeRects[0].x, z0: holeRects[0].z, x1: holeRects[0].x + holeRects[0].w, z1: holeRects[0].z + holeRects[0].d }
     : null;
+  const hasHoles = holeRects.length > 0;
   if (hole) {
     hole.x1 = hole.x0 + hole.w;
     hole.z1 = hole.z0 + hole.d;
@@ -247,37 +309,34 @@ export function floorSlab(p, materials, { tile = 2, metalTile = 1 } = {}) {
   if (hole) {
     // плиты по полосам уже добавлены
   } else if (clipped) {
-    const shape = new THREE.Shape(p.clip.map(([x, z]) => new THREE.Vector2(x, z)));
-    // clipHoles: отверстия в клипованной плите (проёмы под лестницу/шахту)
-    if (Array.isArray(p.clipHoles)) {
-      for (const h of p.clipHoles) {
-        if (Array.isArray(h) && h.length >= 3) {
-          shape.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, z))));
-        }
-      }
-    }
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: th, bevelEnabled: false });
-    geo.rotateX(Math.PI / 2);   // верх плиты в y=0, тело вниз на th — как обычная плита
-    const uv = geo.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tile, uv.getY(i) / tile);
-    const m = new THREE.Mesh(geo, surf);
+    // клипованная плита: контур комнаты + все проёмы отверстиями (clipHoles/holesAuto)
+    const m = new THREE.Mesh(extrudedSlabGeometry(w, d, th, holeRects, tile, p.clip), surf);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    g.add(m);
+  } else if (hasHoles) {
+    // несколько проёмов в одной плите (лестница + шахта): экструзия с отверстиями
+    const m = new THREE.Mesh(extrudedSlabGeometry(w, d, th, holeRects, tile), surf);
+    m.name = 'Slab';
+    m.castShadow = true;
+    m.receiveShadow = true;
     g.add(m);
   } else {
     add(g, slab(w, th, d, surf, tile), 'Slab', w / 2, -th / 2, d / 2);
   }
 
-  if (!clipped && !hole && p.edge === 'parapet') {
+  if (!clipped && !hasHoles && p.edge === 'parapet') {
     const ph = p.parapet ?? 0.9;
     add(g, slab(w, ph, 0.12, surf, tile), 'Parapet_F', w / 2, ph / 2, 0.06);
     add(g, slab(w, ph, 0.12, surf, tile), 'Parapet_B', w / 2, ph / 2, d - 0.06);
     add(g, slab(0.12, ph, d, surf, tile), 'Parapet_L', 0.06, ph / 2, d / 2);
     add(g, slab(0.12, ph, d, surf, tile), 'Parapet_R', w - 0.06, ph / 2, d / 2);
-  } else if (!clipped && !hole && p.edge === 'grate') {
+  } else if (!clipped && !hasHoles && p.edge === 'grate') {
     add(g, slab(w, 0.06, 0.08, metal, metalTile), 'Edge_F', w / 2, 0.03, 0.04);
     add(g, slab(w, 0.06, 0.08, metal, metalTile), 'Edge_B', w / 2, 0.03, d - 0.04);
   }
 
-  if (!clipped && !hole && p.beams !== false && (p.beams ?? 3) > 0) {
+  if (!clipped && !hasHoles && p.beams !== false && (p.beams ?? 3) > 0) {
     const n = Math.max(1, Math.round(p.beams ?? 3));
     for (let i = 0; i < n; i++) {
       const x = (w * (i + 0.5)) / n;
