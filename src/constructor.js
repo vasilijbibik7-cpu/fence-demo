@@ -893,6 +893,132 @@ export class Constructor {
     return id === 'bld-roof' || id === 'bld-gable-roof';
   }
 
+  /** Лестница/лифт: при постановке прорезают проём в перекрытии над собой. */
+  isVerticalPart(id) {
+    return id === 'bld-stair' || id === 'bld-elevator';
+  }
+
+  /** Локальная точка модуля (lx,lz) → мир с учётом поворота origin-угла. */
+  localToWorld(entry, lx, lz) {
+    const c = Math.cos(entry.ry);
+    const s = Math.sin(entry.ry);
+    return { x: entry.x + lx * c + lz * s, z: entry.z - lx * s + lz * c };
+  }
+
+  /**
+   * Обновить проёмы после постановки модуля: поставлена лестница/шахта — режем
+   * перекрытие над ней; поставлено перекрытие/кровля — режем проёмы под уже
+   * стоящими лестницами/шахтами (порядок постановки не важен).
+   */
+  async refreshOpeningsFor(entry) {
+    if (!entry) return;
+    await this.clearStaleOpenings();
+    if (this.isVerticalPart(entry.part)) {
+      await this.cutCeilingOpening(entry);
+    } else if (entry.part === 'bld-floor' || entry.part === 'bld-roof') {
+      for (const v of this.entries) {
+        if (v !== entry && this.isVerticalPart(v.part)) await this.cutCeilingOpening(v);
+      }
+    }
+  }
+
+  /** Снять авто-проёмы с перекрытий, над которыми больше нет лестницы/шахты (оставлены ручные). */
+  async clearStaleOpenings() {
+    for (const e of this.entries) {
+      if (e.part !== 'bld-floor' && e.part !== 'bld-roof') continue;
+      if (!e.opts || !e.opts.holeAuto || !e.opts.hole || e.opts.hole === 'none') continue;
+      const topY = e.y;
+      const b = e.box;
+      let covered = false;
+      for (const v of this.entries) {
+        if (!this.isVerticalPart(v.part)) continue;
+        if (Math.abs(v.y + (v.opts.storey || 3) - topY) > 0.45) continue;
+        const vb = v.box;
+        const ox = Math.min(b.max.x, vb.max.x) - Math.max(b.min.x, vb.min.x);
+        const oz = Math.min(b.max.z, vb.max.z) - Math.max(b.min.z, vb.min.z);
+        if (ox > 0.2 && oz > 0.2) { covered = true; break; }
+      }
+      if (!covered) {
+        e.opts = { ...e.opts, hole: 'none', holeAuto: false };
+        await this.rebuildEntry(e);
+      }
+    }
+  }
+
+  /**
+   * Вырезает проём в перекрытии/кровле прямо над поставленной лестницей/шахтой:
+   * берёт «проход» модуля (прямоугольник в его локальных осях), переводит в оси
+   * плиты и режет её прямоугольным отверстием (hole). Плита перестраивается.
+   */
+  async cutCeilingOpening(entry) {
+    if (!this.isVerticalPart(entry.part)) return;
+    const o = entry.opts || {};
+    const storey = o.storey || 3;
+    const topY = entry.y + storey;
+    // прямоугольник прохода в локальных осях модуля
+    let pass;
+    if (entry.part === 'bld-elevator') {
+      pass = { x0: 0, z0: 0, x1: o.width || 1.6, z1: o.depth || 1.6 };
+    } else {
+      const run = Math.max(2, Math.round(o.steps || 16)) * (o.treadDepth || 0.27);
+      const ld = o.landing ? Math.max(0.6, o.landingDepth ?? 1.1) : 0;
+      const len = Math.max(0.8, o.holeD || 2.4);
+      const wid = Math.max(0.6, o.holeW || o.width || 1.2);
+      pass = { x0: run + ld - len, x1: run + ld, z0: -wid / 2, z1: wid / 2 };
+    }
+    const corners = [
+      this.localToWorld(entry, pass.x0, pass.z0),
+      this.localToWorld(entry, pass.x1, pass.z0),
+      this.localToWorld(entry, pass.x0, pass.z1),
+      this.localToWorld(entry, pass.x1, pass.z1),
+    ];
+    const minX = Math.min(...corners.map((c) => c.x));
+    const maxX = Math.max(...corners.map((c) => c.x));
+    const minZ = Math.min(...corners.map((c) => c.z));
+    const maxZ = Math.max(...corners.map((c) => c.z));
+
+    for (const e of this.entries) {
+      if (e === entry) continue;
+      if (e.part !== 'bld-floor' && e.part !== 'bld-roof') continue;
+      if (e.opts && Array.isArray(e.opts.clip)) continue;             // заливка комнаты — не режем
+      if (Math.abs(e.y - topY) > 0.45) continue;                       // только перекрытие этого этажа
+      const b = e.box;
+      const ox = Math.min(maxX, b.max.x) - Math.max(minX, b.min.x);
+      const oz = Math.min(maxZ, b.max.z) - Math.max(minZ, b.min.z);
+      if (ox < 0.2 || oz < 0.2) continue;                              // модуль не под этой плитой
+      // мир → локальные оси плиты
+      const rc = Math.cos(e.ry);
+      const rs = Math.sin(e.ry);
+      const toLocal = (wx, wz) => {
+        const dx = wx - e.x;
+        const dz = wz - e.z;
+        return { x: dx * rc - dz * rs, z: dx * rs + dz * rc };
+      };
+      const w = (e.opts && e.opts.width) || 3;
+      const d = (e.opts && e.opts.depth) || 3;
+      const lc = [toLocal(minX, minZ), toLocal(maxX, minZ), toLocal(minX, maxZ), toLocal(maxX, maxZ)];
+      const hx0 = Math.max(0.2, Math.min(...lc.map((c) => c.x)));
+      const hx1 = Math.min(w - 0.2, Math.max(...lc.map((c) => c.x)));
+      const hz0 = Math.max(0.2, Math.min(...lc.map((c) => c.z)));
+      const hz1 = Math.min(d - 0.2, Math.max(...lc.map((c) => c.z)));
+      if (hx1 - hx0 < 0.35 || hz1 - hz0 < 0.35) continue;   // 0.35 с запасом на погрешность float
+      const nextHole = entry.part === 'bld-elevator' ? 'elevator' : 'stair';
+      const already = e.opts.hole && e.opts.hole !== 'none'
+        && Math.abs((e.opts.holeX ?? 0) - hx0) < 0.05
+        && Math.abs((e.opts.holeZ ?? 0) - hz0) < 0.05
+        && Math.abs((e.opts.holeW ?? 0) - (hx1 - hx0)) < 0.05
+        && Math.abs((e.opts.holeD ?? 0) - (hz1 - hz0)) < 0.05;
+      if (already) continue;
+      e.opts = {
+        ...e.opts,
+        hole: nextHole,
+        holeX: hx0, holeZ: hz0, holeW: hx1 - hx0, holeD: hz1 - hz0,
+        holeAuto: true,          // авто-проём: снимется, если лестницу/шахту убрать
+      };
+      await this.rebuildEntry(e);
+    }
+  }
+
   resetGhostScale() {
     if (this.ghost) this.ghost.scale.set(1, 1, 1);
   }
@@ -2078,8 +2204,10 @@ export class Constructor {
     }
     if (this.drag || this.pending) {
       this.canvas.style.cursor = '';
-      // реальное перетаскивание — один шаг истории
+      // реальное перетаскивание — один шаг истории; лестница/шахта перерезают проём на новом месте
+      const moved = this.drag && this.drag.entry;
       if (this.drag && this.drag.pre) this._commit(this.drag.pre);
+      if (moved) await this.refreshOpeningsFor(moved);
       this.drag = null;
       this.pending = null;
       this.notify();
@@ -2179,6 +2307,7 @@ export class Constructor {
     const pre = commit ? this.snapshot() : null;
     try {
       const entry = await this.addModule(this.brushId, this.ghost.position.x, this.ghost.position.y, this.ghost.position.z, this.ghost.rotation.y, this.brushOpts);
+      if (entry) await this.refreshOpeningsFor(entry);   // лестница/шахта прорезают проём в перекрытии
       if (entry && commit) this._commit(pre);
       if (entry && !commit) this.chainPlaced = true;
       return entry;
@@ -2250,6 +2379,8 @@ export class Constructor {
     e.group.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
     this.entries = this.entries.filter((x) => x !== e);
     this.select(null);
+    // убрали лестницу/шахту — закрываем осиротевший авто-проём в перекрытии
+    this.clearStaleOpenings().catch((err) => console.error('openings', err));
     this._commit(pre);
   }
 
@@ -2310,6 +2441,7 @@ export class Constructor {
       const dz = -Math.sin(e.ry) * size.x;
       const entry = await this.addModule(e.part, e.x + dx, e.y, e.z + dz, e.ry, e.opts ? { ...e.opts } : null);
       if (entry) {
+        await this.refreshOpeningsFor(entry);
         this._commit(pre);
         this.select(entry);
       }
