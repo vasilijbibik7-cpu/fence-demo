@@ -248,6 +248,14 @@ export function floorSlab(p, materials, { tile = 2, metalTile = 1 } = {}) {
     // плиты по полосам уже добавлены
   } else if (clipped) {
     const shape = new THREE.Shape(p.clip.map(([x, z]) => new THREE.Vector2(x, z)));
+    // clipHoles: отверстия в клипованной плите (проёмы под лестницу/шахту)
+    if (Array.isArray(p.clipHoles)) {
+      for (const h of p.clipHoles) {
+        if (Array.isArray(h) && h.length >= 3) {
+          shape.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, z))));
+        }
+      }
+    }
     const geo = new THREE.ExtrudeGeometry(shape, { depth: th, bevelEnabled: false });
     geo.rotateX(Math.PI / 2);   // верх плиты в y=0, тело вниз на th — как обычная плита
     const uv = geo.attributes.uv;

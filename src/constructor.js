@@ -952,7 +952,9 @@ export class Constructor {
   async clearStaleOpenings() {
     for (const e of this.entries) {
       if (e.part !== 'bld-floor' && e.part !== 'bld-roof') continue;
-      if (!e.opts || !e.opts.holeAuto || !e.opts.hole || e.opts.hole === 'none') continue;
+      if (!e.opts || !e.opts.holeAuto) continue;
+      const hasHole = (e.opts.hole && e.opts.hole !== 'none') || (Array.isArray(e.opts.clipHoles) && e.opts.clipHoles.length);
+      if (!hasHole) continue;
       const topY = e.y;
       const b = e.box;
       let covered = false;
@@ -965,7 +967,7 @@ export class Constructor {
         if (ox > 0.2 && oz > 0.2) { covered = true; break; }
       }
       if (!covered) {
-        e.opts = { ...e.opts, hole: 'none', holeAuto: false };
+        e.opts = { ...e.opts, hole: 'none', clipHoles: null, holeAuto: false };
         await this.rebuildEntry(e);
       }
     }
@@ -1006,7 +1008,6 @@ export class Constructor {
     for (const e of this.entries) {
       if (e === entry) continue;
       if (e.part !== 'bld-floor' && e.part !== 'bld-roof') continue;
-      if (e.opts && Array.isArray(e.opts.clip)) continue;             // заливка комнаты — не режем
       if (Math.abs(e.y - topY) > 0.45) continue;                       // только перекрытие этого этажа
       const b = e.box;
       const ox = Math.min(maxX, b.max.x) - Math.max(minX, b.min.x);
@@ -1029,18 +1030,30 @@ export class Constructor {
       const hz1 = Math.min(d - 0.2, Math.max(...lc.map((c) => c.z)));
       if (hx1 - hx0 < 0.35 || hz1 - hz0 < 0.35) continue;   // 0.35 с запасом на погрешность float
       const nextHole = entry.part === 'bld-elevator' ? 'elevator' : 'stair';
-      const already = e.opts.hole && e.opts.hole !== 'none'
+      const ch = Array.isArray(e.opts.clipHoles) ? e.opts.clipHoles[0] : null;
+      const already = (e.opts.hole && e.opts.hole !== 'none'
         && Math.abs((e.opts.holeX ?? 0) - hx0) < 0.05
         && Math.abs((e.opts.holeZ ?? 0) - hz0) < 0.05
         && Math.abs((e.opts.holeW ?? 0) - (hx1 - hx0)) < 0.05
-        && Math.abs((e.opts.holeD ?? 0) - (hz1 - hz0)) < 0.05;
+        && Math.abs((e.opts.holeD ?? 0) - (hz1 - hz0)) < 0.05)
+        || (ch && Math.abs(ch[0][0] - hx0) < 0.05 && Math.abs(ch[0][1] - hz0) < 0.05
+          && Math.abs(ch[2][0] - hx1) < 0.05 && Math.abs(ch[2][1] - hz1) < 0.05);
       if (already) continue;
-      e.opts = {
-        ...e.opts,
-        hole: nextHole,
-        holeX: hx0, holeZ: hz0, holeW: hx1 - hx0, holeD: hz1 - hz0,
-        holeAuto: true,          // авто-проём: снимется, если лестницу/шахту убрать
-      };
+      if (Array.isArray(e.opts.clip)) {
+        // клипованная плита (заливка комнаты): режем отверстием в контуре (clipHoles)
+        e.opts = {
+          ...e.opts,
+          clipHoles: [[[hx0, hz0], [hx1, hz0], [hx1, hz1], [hx0, hz1]]],
+          holeAuto: true,
+        };
+      } else {
+        e.opts = {
+          ...e.opts,
+          hole: nextHole,
+          holeX: hx0, holeZ: hz0, holeW: hx1 - hx0, holeD: hz1 - hz0,
+          holeAuto: true,          // авто-проём: снимется, если лестницу/шахту убрать
+        };
+      }
       await this.rebuildEntry(e);
     }
   }
@@ -1136,10 +1149,16 @@ export class Constructor {
       this.pendingRectFill = null;
       if (pf) {
         this.fillRect(pf);
-      } else if (this.chainPre !== null) {
-        if (this.chainPlaced) this._commit(this.chainPre);
-        this.chainPre = null;
-        this.chainPlaced = false;
+      } else {
+        // заливка перекрытия/кровли тоже режет проёмы под стоящими лестницами/шахтами
+        if (placed && (run.partId === 'bld-floor' || run.partId === 'bld-roof')) {
+          await this.refreshOpeningsFor({ part: run.partId });
+        }
+        if (this.chainPre !== null) {
+          if (this.chainPlaced) this._commit(this.chainPre);
+          this.chainPre = null;
+          this.chainPlaced = false;
+        }
       }
     }
   }
@@ -1311,10 +1330,15 @@ export class Constructor {
       this.pendingPolyFill = null;
       if (pf) {
         this.fillPolygon(pf);
-      } else if (this.chainPre !== null) {
-        if (this.chainPlaced) this._commit(this.chainPre);
-        this.chainPre = null;
-        this.chainPlaced = false;
+      } else {
+        if (placed && (run.partId === 'bld-floor' || run.partId === 'bld-roof')) {
+          await this.refreshOpeningsFor({ part: run.partId });
+        }
+        if (this.chainPre !== null) {
+          if (this.chainPlaced) this._commit(this.chainPre);
+          this.chainPre = null;
+          this.chainPlaced = false;
+        }
       }
     }
   }
