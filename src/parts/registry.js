@@ -524,7 +524,6 @@ export const PARTS = [
     id: 'bld-stair', group: 'Здания · киберпанк', label: 'Лестница на этаж',
     create: createBuildStair, defaults: BUILD_STAIR_DEFAULTS, building: true,
     controls: [
-      sel('hole', 'Проём', [['stair', 'Под лестницу'], ['elevator', 'Под лифт'], ['none', 'Нет']]),
       r('storey', 'Высота этажа, м', 2.2, 4.5, 0.1),
       r('width', 'Ширина марша, м', 0.6, 2, 0.05),
       r('steps', 'Ступеней', 6, 24, 1, 0),
@@ -539,12 +538,9 @@ export const PARTS = [
     id: 'bld-elevator', group: 'Здания · киберпанк', label: 'Лифтовая шахта',
     create: createElevator, defaults: ELEVATOR_DEFAULTS, building: true,
     controls: [
-      sel('hole', 'Проём', [['elevator', 'Под лифт'], ['stair', 'Под лестницу'], ['none', 'Нет']]),
       r('storey', 'Высота этажа, м', 2.2, 4.5, 0.1),
       r('width', 'Ширина кабины, м', 0.8, 3, 0.1),
       r('depth', 'Глубина кабины, м', 0.8, 3, 0.1),
-      r('holeW', 'Проём (ширина), м', 0.8, 3, 0.1),
-      r('holeD', 'Проём (глубина), м', 0.8, 3, 0.1),
       r('doorW', 'Ширина дверей, м', 0.6, 1.6, 0.05),
       r('doorH', 'Высота дверей, м', 1.6, 2.6, 0.05),
       chk('glass', 'Стеклянные створки'),

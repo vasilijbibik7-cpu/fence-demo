@@ -70,6 +70,8 @@ let restyleTimer = 0;            // дебаунс перекраски конс
 const PERSIST_KEY = 'metalparts.state.v1';
 let restoredScene = null;        // сцена конструктора из прошлого визита
 let restoredMode = null;         // режим из прошлого визита / URL (view | build)
+let restoredStoreyHeight = null; // высота этажа конструктора из прошлого визита
+let restoredLevelIndex = 0;      // текущий этаж конструктора из прошлого визита
 
 /** Восстановить состояние из localStorage; параметры URL (part/mode) приоритетнее. */
 function restorePersistedState() {
@@ -96,6 +98,8 @@ function restorePersistedState() {
     if (saved.overrides && typeof saved.overrides === 'object') state.overrides = saved.overrides;
     if (saved.part && PARTS.some((p) => p.id === saved.part)) state.part = saved.part;
     if (saved.mode === 'build' || saved.mode === 'view') restoredMode = saved.mode;
+    if (Number.isFinite(saved.storeyHeight)) restoredStoreyHeight = saved.storeyHeight;
+    if (Number.isFinite(saved.levelIndex)) restoredLevelIndex = Math.max(0, Math.round(saved.levelIndex));
     if (saved.scene && Array.isArray(saved.scene.modules)) restoredScene = saved.scene;
   }
   try {
@@ -117,13 +121,21 @@ function schedulePersist() {
 /** Сохранить состояние (партия, режим, параметры, текстуры, сцена) + отразить part/mode в URL. */
 function savePersistNow() {
   let scene = restoredScene;
-  try { scene = constructor.serialize(); } catch { /* конструктор ещё не создан */ }
+  let storeyHeight = null;
+  let levelIndex = null;
+  try {
+    scene = constructor.serialize();
+    storeyHeight = constructor.storeyHeight;
+    levelIndex = constructor.levelIndex;
+  } catch { /* конструктор ещё не создан */ }
   try {
     localStorage.setItem(PERSIST_KEY, JSON.stringify({
       v: 2,
       version: 1,
       part: state.part,
       mode: state.mode,
+      storeyHeight,
+      levelIndex,
       parts: state.parts,
       common: state.common,
       overrides: state.overrides,
@@ -491,6 +503,14 @@ const constructor = new Constructor({
   onPolyPreview: (info) => onPolyPreviewInfo(info),
 });
 constructor.setEnabled(false);
+// высота этажа / текущий этаж из прошлого визита (иначе новые лестницы после перезагрузки
+// получают этаж 3 м и не стыкуются с проёмами плит сохранённой сцены)
+if (restoredStoreyHeight !== null) {
+  constructor.setStoreyHeight(restoredStoreyHeight);
+  const sh = $('storey-height');
+  if (sh) sh.value = constructor.storeyHeight;
+}
+if (restoredLevelIndex) constructor.setLevel(restoredLevelIndex);
 
 function scheduleRestyle() {
   clearTimeout(restyleTimer);
@@ -1165,7 +1185,8 @@ function selectPart(id, opts = null, key = null) {
   state.part = id;
   trayPresetOpts = opts;
   trayPresetKey = key;
-  if (opts) Object.assign(state.parts[id], opts);   // пресет запоминается как текущие параметры партии
+  // пресет трея НЕ пишется в state.parts: он действует только на кисть из трея,
+  // иначе выбор плитки молча и навсегда меняет параметры партии в Библиотеке
   markRecent(id);
   renderCatalog();
   if (state.mode === 'build') renderTray();
@@ -1747,7 +1768,8 @@ async function pickBrush(partId, optsOverride = null) {
 $('mode-view').addEventListener('click', () => setMode('view'));
 $('mode-build').addEventListener('click', () => setMode('build'));
 
-$('build-add').addEventListener('click', () => pickBrush(state.part, trayPresetOpts));
+// «Взять модуль» берёт ТЕКУЩИЕ параметры партии из Библиотеки, а не устаревший пресет трея
+$('build-add').addEventListener('click', () => pickBrush(state.part));
 $('build-rot-l').addEventListener('click', () => constructor.rotate(-1));
 $('build-rot-r').addEventListener('click', () => constructor.rotate(1));
 $('build-up').addEventListener('click', () => constructor.lift(0.25));

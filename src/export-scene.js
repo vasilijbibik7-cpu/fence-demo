@@ -18,11 +18,11 @@ const MAT_NAME = {
 /**
  * Регистрирует обработчики кнопок экспорта.
  * deps: { state, $, constructor, materialsFor, buildModule, buildExportGroup,
- *         disposeGroup, partOptions, getCurrent }
+ *         disposeGroup, partOptions }
  */
 export function registerExportButtons(deps) {
   const { state, $, constructor, materialsFor, buildModule, buildExportGroup,
-    disposeGroup, partOptions, getCurrent } = deps;
+    disposeGroup, partOptions } = deps;
 
   /** Наборы текстур для всех слотов, которые используются в сборке. */
   async function assemblyTextureSets(entries) {
@@ -153,14 +153,18 @@ export function registerExportButtons(deps) {
   $('btn-glb').onclick = async () => {
     $('busy').textContent = L('Готовим GLB...');
     $('busy').style.display = 'block';
+    let exportGroup = null;
     try {
       const building = state.mode === 'build' && constructor.count > 0;
-      const root = building ? constructor.group : getCurrent();
+      // как OBJ/Unity: экспорт всегда geo-сборкой, а не живым превью (там может быть alpha-панель)
+      const root = building ? constructor.group : (exportGroup = await buildExportGroup());
       const name = building ? 'assembly' : state.part;
       const { blob } = await exportGLB(root, { name });
       download(blob, `${name}.glb`);
+      if (exportGroup) disposeGroup(exportGroup);
     } catch (e) {
       console.error(e);
+      if (exportGroup) disposeGroup(exportGroup);
       $('busy').textContent = L('Ошибка экспорта: ') + e.message;
       return;
     }
