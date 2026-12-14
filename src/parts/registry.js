@@ -37,6 +37,9 @@ import {
   createFloorModule, createRoofModule, createGableRoofModule, createBalconyModule,
 } from './building/slabs.js';
 import {
+  BUILD_STAIR_DEFAULTS, ELEVATOR_DEFAULTS, createBuildStair, createElevator,
+} from './building/vertical.js';
+import {
   COLUMN_MODULE_DEFAULTS, CATWALK_MODULE_DEFAULTS,
   createColumnModule, createCatwalkModule,
 } from './building/structure.js';
@@ -490,6 +493,12 @@ export const PARTS = [
       sel('edge', 'Кромка', [['none', 'Нет'], ['parapet', 'Парапет'], ['grate', 'Пруток']]),
       r('parapet', 'Высота парапета, м', 0.3, 1.4, 0.05),
       r('beams', 'Балок снизу', 0, 6, 1, 0),
+      sel('hole', 'Проём', [['none', 'Нет'], ['stair', 'Под лестницу'], ['elevator', 'Под лифт']]),
+      r('holeW', 'Ширина проёма, м', 0.4, 6, 0.1),
+      r('holeD', 'Глубина проёма, м', 0.4, 6, 0.1),
+      r('holeX', 'Смещение проёма X, м', 0, 6, 0.1),
+      r('holeZ', 'Смещение проёма Z, м', 0, 6, 0.1),
+      chk('holeRail', 'Ограждение проёма'),
     ],
   },
   {
@@ -499,11 +508,48 @@ export const PARTS = [
       r('width', 'Ширина, м', 1, 8, 0.25),
       r('depth', 'Глубина, м', 1, 8, 0.25),
       r('parapet', 'Парапет, м', 0, 1.6, 0.05),
+      sel('hole', 'Проём', [['none', 'Нет'], ['stair', 'Под лестницу'], ['elevator', 'Под лифт']]),
+      r('holeW', 'Ширина проёма, м', 0.4, 6, 0.1),
+      r('holeD', 'Глубина проёма, м', 0.4, 6, 0.1),
+      r('holeX', 'Смещение проёма X, м', 0, 6, 0.1),
+      r('holeZ', 'Смещение проёма Z, м', 0, 6, 0.1),
       r('vents', 'Вентиляционных труб', 0, 6, 1, 0),
       r('antennaHeight', 'Высота антенны, м', 0.8, 5, 0.1),
       chk('antenna', 'Антенна'),
       chk('hatch', 'Люк'),
       chk('ac', 'Блок кондиционера'),
+    ],
+  },
+  {
+    id: 'bld-stair', group: 'Здания · киберпанк', label: 'Лестница на этаж',
+    create: createBuildStair, defaults: BUILD_STAIR_DEFAULTS, building: true,
+    controls: [
+      sel('hole', 'Проём', [['stair', 'Под лестницу'], ['elevator', 'Под лифт'], ['none', 'Нет']]),
+      r('storey', 'Высота этажа, м', 2.2, 4.5, 0.1),
+      r('width', 'Ширина марша, м', 0.6, 2, 0.05),
+      r('steps', 'Ступеней', 6, 24, 1, 0),
+      r('treadDepth', 'Проступь, м', 0.2, 0.35, 0.01),
+      r('holeD', 'Длина проёма, м', 1, 6, 0.1),
+      r('holeW', 'Ширина проёма, м', 0.6, 3, 0.1),
+      chk('railings', 'Перила'),
+      chk('landing', 'Площадка в проёме'),
+    ],
+  },
+  {
+    id: 'bld-elevator', group: 'Здания · киберпанк', label: 'Лифтовая шахта',
+    create: createElevator, defaults: ELEVATOR_DEFAULTS, building: true,
+    controls: [
+      sel('hole', 'Проём', [['elevator', 'Под лифт'], ['stair', 'Под лестницу'], ['none', 'Нет']]),
+      r('storey', 'Высота этажа, м', 2.2, 4.5, 0.1),
+      r('width', 'Ширина кабины, м', 0.8, 3, 0.1),
+      r('depth', 'Глубина кабины, м', 0.8, 3, 0.1),
+      r('holeW', 'Проём (ширина), м', 0.8, 3, 0.1),
+      r('holeD', 'Проём (глубина), м', 0.8, 3, 0.1),
+      r('doorW', 'Ширина дверей, м', 0.6, 1.6, 0.05),
+      r('doorH', 'Высота дверей, м', 1.6, 2.6, 0.05),
+      chk('glass', 'Стеклянные створки'),
+      chk('callPanel', 'Панель вызова'),
+      chk('railings', 'Ограждение проёма'),
     ],
   },
   {
@@ -1216,6 +1262,7 @@ const GROUP_MAP = {
   'bld-wall': 'Каркас здания', 'bld-corner': 'Каркас здания', 'bld-trim': 'Каркас здания',
   'bld-window': 'Каркас здания', 'bld-door': 'Каркас здания', 'bld-floor': 'Каркас здания',
   'bld-roof': 'Каркас здания', 'bld-gable-roof': 'Каркас здания', 'bld-ceiling': 'Каркас здания', 'bld-column': 'Каркас здания',
+  'bld-stair': 'Каркас здания', 'bld-elevator': 'Каркас здания',
   'bld-beam': 'Каркас здания', 'bld-partition': 'Каркас здания', 'bld-balcony': 'Каркас здания',
   'bld-catwalk': 'Каркас здания',
   pergola: 'Навесы и укрытия', shelter: 'Навесы и укрытия',
@@ -1271,6 +1318,8 @@ const SLOT_MAP = {
   'bld-floor': ['surface', 'metal'],
   'bld-roof': ['surface', 'metal'],
   'bld-gable-roof': ['surface', 'metal'],
+  'bld-stair': ['metal', 'surface'],
+  'bld-elevator': ['metal', 'surface'],
   'bld-column': ['surface', 'metal'],
   'bld-neon': ['metal'],
   'bld-hvac': ['metal', 'surface'],
@@ -1366,6 +1415,8 @@ export const ORIGINS = {
   'bld-floor': 'верхняя плоскость плиты',
   'bld-roof': 'низ кровли (уровень настила)',
   'bld-gable-roof': 'низ кровли (уровень настила), конёк вдоль X',
+  'bld-stair': 'центр проёма на полу, марш вдоль +X, площадка — на уровень этажа',
+  'bld-elevator': 'передний левый угол шахты на полу, двери в +Z',
   'bld-column': 'центр основания, земля',
   'bld-neon': 'левый конец трубки',
   'bld-hvac': 'левый нижний угол блока',
@@ -1498,6 +1549,31 @@ export function hooksFor(id, opts = null) {
       sockets: [{ kind: 'opening', x: cx, y: y0 + oh / 2, z: 0, w: ow, h: oh }],
       plugs: [],
     };
+  }
+  // перекрытие/кровля: проём под лестницу/лифт — «розетка» на верхней плоскости плиты
+  if (id === 'bld-floor' || id === 'bld-roof') {
+    const d = id === 'bld-floor' ? FLOOR_MODULE_DEFAULTS : ROOF_MODULE_DEFAULTS;
+    const o = { ...d, ...opts };
+    if (!o.hole || o.hole === 'none') return null;
+    const hw = Math.max(0.4, Math.min(o.width - 0.4, o.holeW ?? 1.2));
+    const hd = Math.max(0.4, Math.min(o.depth - 0.4, o.holeD ?? 1.2));
+    const hx = Math.max(0.2, Math.min(o.width - 0.4, o.holeX ?? 0.3));
+    const hz = Math.max(0.2, Math.min(o.depth - 0.4, o.holeZ ?? 0.3));
+    return {
+      sockets: [{ kind: 'hole', x: hx + hw / 2, y: 0, z: hz + hd / 2, w: hw, h: hd }],
+      plugs: [],
+    };
+  }
+  // лестница/лифт: «штекер» — центр площадки на уровне этажа (крепится в проём перекрытия)
+  if (id === 'bld-stair') {
+    const o = { ...BUILD_STAIR_DEFAULTS, ...opts };
+    const run = Math.max(1, Math.round(o.steps)) * o.treadDepth;
+    const ld = o.landing ? Math.max(0.6, o.landingDepth ?? 1.1) : 0;
+    return { sockets: [], plugs: [{ kind: 'hole', x: run + ld / 2, y: o.storey, z: 0, w: o.width, h: Math.max(0.8, ld) }] };
+  }
+  if (id === 'bld-elevator') {
+    const o = { ...ELEVATOR_DEFAULTS, ...opts };
+    return { sockets: [], plugs: [{ kind: 'hole', x: o.width / 2, y: o.storey, z: o.depth / 2, w: o.width, h: o.depth }] };
   }
   if (id === 'bld-window') {
     const o = { ...WINDOW_MODULE_DEFAULTS, ...opts };

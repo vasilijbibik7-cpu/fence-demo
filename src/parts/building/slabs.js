@@ -11,8 +11,15 @@ export const FLOOR_MODULE_DEFAULTS = {
   thickness: 0.25,   // толщина плиты, м
   edge: 'none',      // none (плоский пол) | parapet | grate
   parapet: 0.9,      // высота парапета, м
-  beams: 3,          // число балок снизу
+  beams: 0,          // число балок снизу (0 — совсем плоский пол)
   clip: null,        // контур обрезки плиты [[x,z],...] в локальных осях (заливка комнаты)
+  hole: 'none',      // none | stair | elevator — проём в перекрытии
+  holeW: 1.2,        // ширина проёма, м
+  holeD: 1.2,        // глубина проёма, м
+  holeX: 0.3,        // отступ проёма от левого края, м
+  holeZ: 0.3,        // отступ проёма от переднего края, м
+  holeRail: false,   // ограждение вокруг проёма
+  holeRailH: 0.9,    // высота ограждения, м
 };
 
 /** Плита перекрытия (пол этажа). */
@@ -36,6 +43,11 @@ export const ROOF_MODULE_DEFAULTS = {
   antennaHeight: 2.2,
   hatch: true,       // люк
   ac: true,          // кондиционер на кровле
+  hole: 'none',      // none | stair | elevator — проём в кровле
+  holeW: 1.2,
+  holeD: 1.2,
+  holeX: 0.3,
+  holeZ: 0.3,
 };
 
 /** Кровля: настил, парапет, вентиляция, антенна. */
@@ -47,13 +59,35 @@ export function createRoofModule(options = {}, materials) {
   const surf = materials.surface || materials.frame;
   const metal = materials.metal || materials.frame;
 
-  // настил
-  add(group, slab(o.width, o.deckThickness, o.depth, surf, 2), 'Deck',
-    o.width / 2, o.deckThickness / 2, o.depth / 2);
+  // проём в кровле (под лестницу/лифт): настил из четырёх полос
+  const hole = (o.hole && o.hole !== 'none')
+    ? {
+      x0: Math.max(0.2, Math.min(o.width - 0.4, o.holeX ?? 0.3)),
+      z0: Math.max(0.2, Math.min(o.depth - 0.4, o.holeZ ?? 0.3)),
+      w: Math.max(0.4, Math.min(o.width - 0.4, o.holeW ?? 1.2)),
+      d: Math.max(0.4, Math.min(o.depth - 0.4, o.holeD ?? 1.2)),
+    }
+    : null;
+  const dt = o.deckThickness;
+  if (hole) {
+    const x1 = hole.x0 + hole.w;
+    const z1 = hole.z0 + hole.d;
+    const band = (bw, bd, bx, bz) => {
+      if (bw <= 0.01 || bd <= 0.01) return;
+      add(group, slab(bw, dt, bd, surf, 2), `Deck_${Math.round(bx * 10)}_${Math.round(bz * 10)}`, bx + bw / 2, dt / 2, bz + bd / 2);
+    };
+    band(o.width, hole.z0, 0, 0);
+    band(o.width, o.depth - z1, 0, z1);
+    band(hole.x0, hole.d, 0, hole.z0);
+    band(o.width - x1, hole.d, x1, hole.z0);
+  } else {
+    add(group, slab(o.width, o.deckThickness, o.depth, surf, 2), 'Deck',
+      o.width / 2, o.deckThickness / 2, o.depth / 2);
+  }
 
-  // парапет
+  // парапет (вокруг проёма не строим)
   const p = o.parapet;
-  if (p > 0) {
+  if (p > 0 && !hole) {
     add(group, slab(o.width, p, 0.12, surf, 2), 'Parapet_F', o.width / 2, p / 2, 0.06);
     add(group, slab(o.width, p, 0.12, surf, 2), 'Parapet_B', o.width / 2, p / 2, o.depth - 0.06);
     add(group, slab(0.12, p, o.depth, surf, 2), 'Parapet_L', 0.06, p / 2, o.depth / 2);

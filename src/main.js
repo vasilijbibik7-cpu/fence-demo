@@ -89,6 +89,9 @@ function restorePersistedState() {
           if (c.key in s) state.parts[p.id][c.key] = s[c.key];
         }
       }
+      // миграция v1 → v2: плиты перекрытия стали плоскими по умолчанию (beams 3 → 0)
+      const fs = state.parts['bld-floor'];
+      if (fs && (saved.v ?? 1) < 2 && fs.beams === 3) fs.beams = 0;
     }
     if (saved.overrides && typeof saved.overrides === 'object') state.overrides = saved.overrides;
     if (saved.part && PARTS.some((p) => p.id === saved.part)) state.part = saved.part;
@@ -117,6 +120,7 @@ function savePersistNow() {
   try { scene = constructor.serialize(); } catch { /* конструктор ещё не создан */ }
   try {
     localStorage.setItem(PERSIST_KEY, JSON.stringify({
+      v: 2,
       version: 1,
       part: state.part,
       mode: state.mode,
@@ -1202,7 +1206,7 @@ function trayPartsForCat(id) {
       hp('bld-wall', 'Стена с сеткой окон', { variant: 'grid' }),
       hp('bld-corner'), hp('bld-column'),
       hp('bld-window'), hp('bld-door'), hp('bld-shutter'),
-      hp('bld-ceiling'), hp('bld-roof'), hp('bld-balcony'),
+      hp('bld-ceiling'), hp('bld-roof'), hp('bld-stair'), hp('bld-elevator'), hp('bld-balcony'),
       hp('stair'), hp('bld-catwalk'),
     ].filter((it) => it.part);
   }
